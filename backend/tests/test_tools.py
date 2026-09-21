@@ -76,6 +76,26 @@ class ToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.success)
         self.assertTrue(result.metadata["skipped"])
 
+    def test_grouped_citations_validate_each_label_and_its_support(self):
+        documents = [SearchResult(title="Guide", snippet="Model release announced", score=1, source="web") for _ in range(2)]
+        tool = CitationValidatorTool(require_support=True)
+        accepted = tool.run("Model release announced [1, 2].", documents)
+        self.assertTrue(accepted.success)
+        self.assertEqual(accepted.metadata["cited_labels"], [1, 2])
+        self.assertTrue(all(item["overlap_count"] > 0 for item in accepted.metadata["support_by_label"].values()))
+        invalid = tool.run("Model release announced [1, 99].", documents)
+        self.assertFalse(invalid.success)
+        self.assertEqual(invalid.metadata["failure_reason"], "citations_invalid")
+        unsupported = tool.run("Unrelated payments [1, 2].", documents)
+        self.assertFalse(unsupported.success)
+        self.assertEqual(unsupported.metadata["failure_reason"], "citations_unsupported")
+
+    def test_bibliography_alone_does_not_validate_uncited_body(self):
+        documents = [SearchResult(title="Guide", snippet="Evidence", score=1, source="web")]
+        result = CitationValidatorTool().run("An uncited claim.\n\nSources:\n- [1] Guide", documents)
+        self.assertFalse(result.success)
+        self.assertEqual(result.metadata["failure_reason"], "citations_missing")
+
 
 if __name__ == "__main__":
     unittest.main()

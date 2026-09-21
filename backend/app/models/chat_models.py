@@ -13,7 +13,7 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     """Request body for POST /api/v1/chat."""
     message: str = Field(min_length=1)
-    mode: Literal["auto", "documents", "general"] = "auto"
+    mode: Literal["auto", "documents", "general", "web", "mixed"] = "auto"
     conversation_id: Optional[str] = None
     history: List[ChatMessage] = Field(default_factory=list)
 
@@ -38,7 +38,7 @@ class AgentResult(BaseModel):
 class ToolResult(BaseModel):
     """Typed result of a tool authorized by the workflow."""
 
-    tool: Literal["calculator", "document_list", "citation_validator", "rechercher", "rechercher_web", "lire_passage"]
+    tool: Literal["calculator", "document_list", "citation_validator", "rechercher", "rechercher_web", "lire_passage", "comparer_passages", "evidence_check"]
     output: str
     success: bool = True
     metadata: Dict[str, Any] = Field(default_factory=dict)

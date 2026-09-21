@@ -11,7 +11,7 @@ def _normalize(text: str) -> str:
 
 
 def select_route(message: str, mode: str = 'auto') -> str:
-    if mode == 'documents':
+    if mode in {'documents', 'web', 'mixed'}:
         return 'rag'
     if mode == 'general':
         return 'direct_answer'

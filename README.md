@@ -1,106 +1,115 @@
 # Agentic RAG Platform
 
-A project for **learning to build four collaborating AI agents** that answer questions using evidence from documents and the web.
+A document and web research assistant with **separate evidence researchers and one writer**.
+Hugging Face serves generation/embeddings, MongoDB Atlas stores authorized documents,
+Tavily supplies public web excerpts, and LangGraph orchestrates bounded execution.
 
-The agents plan, research, draft and verify. They can request additional evidence or a targeted correction. **Hugging Face** provides the models, **LangGraph** coordinates the agents, **MongoDB Atlas** powers documentary RAG, and **Tavily** provides web search.
+## 1. Responsibilities
 
-## 1. Understand the four agents
-
-| Agent | Code class | Responsibility and decision |
+| Role | Implementation | Exclusive responsibility |
 |---|---|---|
-| Planner | `PlanningAgent` | Defines an objective and one to four subquestions; sends its plan to the researcher |
-| Researcher | `DocumentaryAgent` | Chooses searches and passage reads; shares evidence and a draft, asks for clarification or abstains |
-| Synthesizer | `SynthesisAgent` | Writes an answer with citations; can ask the researcher for missing evidence |
-| Verifier | `VerificationAgent` | Checks the answer against the evidence; approves, rejects or requests a targeted correction |
+| Source planning | `SourcePlanningAgent` | Select documents, web or both and prepare queries. Explicit modes/local routing are free; LLM planning is optional. |
+| Document researcher | `DocumentaryResearchAgent` | Choose searches, reads or comparisons in authorized documents; return evidence only. |
+| Web researcher | `WebResearchAgent` | Search/reformulate through Tavily and select public evidence; no document tools or private history in its prompt. |
+| Writer | `WriterAgent` | Assemble the evidence and generate the sole final answer with citations. No research tools. |
+| Verifier | `EvidenceVerificationAgent` | Optionally check claims against evidence and request a targeted writing correction. Never writes the answer. |
 
-The agents share the configured Hugging Face service, with distinct prompts and structured decisions. Multiple agents do not require multiple models. A four-node LangGraph subgraph coordinates their exchanges.
+Researchers cannot emit an answer: their schema only permits `search`, `read`,
+`compare` or `finish`. Allowed actions are additionally restricted by source and
+available evidence. On `finish`, `selected_ids` can select discovered evidence.
+When the decision limit is reached, the collected excerpts pass directly to the writer.
+Source cleanup, citation checks, redaction and budgets are technical services, not autonomous agents.
 
 ```mermaid
 flowchart TD
-    U[User question] --> P[Planner]
-    P -->|Objective and subquestions| R[Researcher]
-    R -->|Evidence and draft| S[Synthesizer]
-    S -->|Candidate answer| V[Verifier]
-    S -.->|Missing evidence| R
-    V -.->|Additional research| R
-    V -.->|Writing correction| S
-    V -->|Approved| C[Local citation checks]
-    V -->|Rejected| A[Abstention]
-    C -->|Valid| F[Answer with sources]
-    C -->|Invalid| A
+    Q[Question and source mode] --> P[Source routing or optional LLM planner]
+    P -->|Documents selected| D[Document researcher]
+    P -->|Web only| W[Web researcher]
+    D -->|Mixed request| W
+    D -->|Documents only: evidence| R[Writer]
+    W -->|Evidence| R
+    R --> V{LLM review enabled?}
+    V -->|No| C[Local citation and safety checks]
+    V -->|Yes| A[Verifier]
+    A -->|Approved| C
+    A -->|One revision within remaining budget| R
+    A -->|Rejected or missing evidence| X[Abstention]
+    C --> F[Answer or abstention]
 ```
 
-Dashed arrows represent requests for additional work. **The entire team may make only one correction attempt.** If another correction is needed, the system abstains. A provider failure, timeout or invalid structured decision also prevents publication of an unverified documentary answer.
+Researchers run sequentially in mixed requests to share one hard budget. They never
+receive each other's excerpts. The writer receives a bounded, interleaved evidence
+context with stable numeric labels, source types and missing-source indicators.
+A web-only request never searches MongoDB. Documents-only mode cannot be overridden
+by the planner. Explicit web/mixed requests also use the specialist workflow if
+sent to an older configured strategy, rather than silently searching only documents.
 
-Example: the verifier notices that an answer allows two remote-work days without stating the approval conditions. It asks the researcher to find those conditions. The researcher returns another passage, the synthesizer updates the answer, and the verifier checks it again.
+## 2. Modes and budgets
 
-After the response, the frontend displays work messages, correction requests and evidence references under **Agent collaboration**. These are task exchanges, not the models' hidden reasoning, and they are not streamed live.
+The default is `CHAT_STRATEGY=specialist`:
 
-## 2. Where is the RAG?
+| Setting | Default | Behavior |
+|---|---|---|
+| `AGENT_MAX_LLM_CALLS` | `6` | Hard shared per-question cap, including failed attempts, planning, research, writing and review |
+| `AGENT_LLM_PLANNING` | `false` | Optional LLM planner for auto mode; explicit modes always bypass it |
+| `AGENT_LLM_VERIFICATION` | `false` | Optional independent LLM review; local checks always run |
+| `LLM_MAX_OUTPUT_TOKENS` | `768` | Per-generation output ceiling |
+| `PROVIDER_DAILY_REQUEST_LIMIT` | `50` | Shared HF daily attempts, generation and embedding batches; zero blocks all |
 
-Retrieval-augmented generation retrieves information, supplies it to a model as context, and produces an answer grounded in that evidence. It is part of the researcher's and synthesizer's work.
+Each researcher has at most **two decisions and two tool actions** per request.
+Budget is reserved for the writer, optional verifier, and a web decision when mixed.
+Without LLM planning/review, a single-source path takes at most 3 calls and a mixed
+path at most 5. Enabling optional stages still cannot exceed the shared cap.
+One writing correction is allowed only when both rewriting and re-review fit in
+the remaining budget. Missing evidence causes explicit abstention instead of an
+unbounded research retry. No evidence means no writer call. Missing Tavily in a
+web-only request causes no researcher or writer LLM call.
 
-The researcher has three tools. Their existing API identifiers are retained for compatibility:
+- `documents`: authorized documents only.
+- `web`: public web only; requires `TAVILY_API_KEY`.
+- `mixed`: documents and public web.
+- `auto`: local conservative source routing (explicit web/internet words, document
+  references) or optional LLM planning. Use explicit modes when source choice matters.
+- `general`: one direct answer without research.
 
-| Tool identifier | Purpose |
-|---|---|
-| `rechercher(query)` | Search documents indexed in MongoDB Atlas |
-| `lire_passage(passage_id)` | Read an already discovered document fragment with a fresh permission check |
-| `rechercher_web(query)` | Search public information through Tavily and return excerpts with URLs |
+The frontend exposes explicit web/mixed choices in specialist mode, displays the
+call ceiling and streams public progress. `POST /api/v1/chat/stream` emits progress,
+then result/error; disconnect cancels work. `/chat` retains its JSON interface.
 
-Every document search launches text and vector retrieval **in parallel**, using the same query and permissions. Their results are then fused.
+`baseline` remains the one-generation document comparison workflow. `agent` and
+`multi_agent` are **legacy comparison strategies** with the old combined researcher/writer;
+they are not the new specialist pipeline. Do not enable them to test role separation.
 
-```mermaid
-flowchart LR
-    Q[Research query] --> T[Text search]
-    Q --> E[Query embedding]
-    E --> V[Vector search]
-    T --> F[RRF fusion and deduplication]
-    V --> F
-    F --> R[Passage reranking]
-    R --> C[Excerpt compression]
-    C --> A[Evidence returned to researcher]
-```
+## 3. Tools and evidence
 
-Text search matches words and expressions; vector search finds passages with similar meaning. Reciprocal Rank Fusion (RRF) combines the rankings. If one branch fails, the other remains usable and degraded operation is reported. If both fail, the system reports an outage rather than claiming that no documents exist.
+Document research uses `rechercher`, `lire_passage` and `comparer_passages`; web
+research uses only `rechercher_web`. Server code supplies owner scope and validates
+discovered IDs. Reading/comparing documents rechecks current access. Web excerpts
+are returned with public URLs; no arbitrary page fetch is available.
 
-**These RAG stages are technical components, not additional autonomous agents.** Their historical class names are `SearchAgent`, `HybridRetrieverAgent`, `RerankerAgent` and `ContextCompressionAgent`.
+Document retrieval runs text and vector branches in parallel, fuses with RRF,
+reranks and compresses. Query embeddings are reused within retrieval. A comparison
+is one action with up to two document reads; it reports numeric differences,
+not a semantic contradiction verdict. Tavily/embedding calls have their own costs.
 
-## 3. Summaries, checks and reference workflows
+The verifier uses `evidence_check` for citation and numeric hints before its LLM
+decision. Local citation validation always examines the final writer output;
+LLM approval cannot override invalid citation labels. None of these tests proves
+factual truth; real quality requires annotated evaluation questions.
 
-Not every question requires the whole team.
+## 4. Cost and privacy limits
 
-| Component | Current use |
-|---|---|
-| `SummaryAgent` | Summaries or transformations of supplied text, and general answers without retrieval |
-| `ToolExecutorAgent` | Arithmetic and indexed-document inventory, without LLM generation |
-| `CitationValidatorAgent` | Citation presence and range checks |
-| `CriticAgent` | Local publication-contract checks, separate from the LLM verifier |
-| `FinalAnswerAgent` | Publishes an approved answer, clarification or abstention |
-| `SafetyGuardAgent` | Masks certain recognizable secrets in the final answer |
-| `RAGAgent` | Grounded generation in the simple `baseline` comparison workflow |
+Startup and `/health` never call the LLM. Tests use provider doubles. The daily
+SQLite counter survives local process restarts and is shared by workers using the
+same file (`backend/.usage/provider.sqlite3`); unavailable storage blocks calls.
+Ephemeral hosting replacement resets a local file, and independent hosts need a
+shared persistent budget store. A request cap is **not a monetary/free-tier guarantee**.
+It does not cover Tavily. Ollama generation is exempt, but HF embeddings are not.
 
-“Summarize this text: …” can use `SummaryAgent`. “Summarize my indexed PDF” uses the documentary team to retrieve and synthesize passages.
-
-The older `LLMPlannerAgent`, `CorrectiveRAGAgent` and `LLMCriticAgent` remain in `backend/app/evaluation/experimental/`; they do not participate in the current chat. Memory and routing are handled by services and local rules.
-
-## 4. Budgets and modes
-
-| Limit | Value |
-|---|---:|
-| Team-wide correction attempts | At most 1 |
-| Document and web searches | 2 per research pass; at most 4 overall |
-| Tool calls, including searches and passage reads | At most 6 overall |
-| LLM calls, including planning and correction | At most 13 overall |
-| Team duration | 90 seconds by default |
-
-A `rechercher` call counts as **one search**, even though it runs text and vector branches in parallel. Embedding calls are separate from the LLM counter. Failed attempts consume budget. A successful path with one search and no correction normally uses five LLM calls; thirteen is a ceiling, not a target.
-
-- **`auto`**: the team may use documents and Tavily when configured; simple requests take a direct route.
-- **`documents`**: documentary workflow with web search blocked by code.
-- **`general`**: a general answer without document or web retrieval.
-
-Tavily supplements RAG; it does not replace MongoDB or automatically ingest web results into the corpus.
+The web worker does not receive document passages or conversation history. A user
+question or LLM-generated query can still contain sensitive text: this is not a
+complete data-loss-prevention system. Documents-only mode prevents web calls.
+Default local storage permissions and source limits remain configurable.
 
 ## 5. Technology and repository layout
 
@@ -109,8 +118,8 @@ Tavily supplements RAG; it does not replace MongoDB or automatically ingest web 
 | Chat, uploads and diagnostics | Next.js — `frontend/` |
 | API and authentication | FastAPI — `backend/app/routers/` |
 | Main orchestration | LangGraph — `backend/app/workflows/chat_workflow.py` |
-| Planning, synthesis, verification and collaboration | `backend/app/agents/documentary_team.py` |
-| Research agent | `backend/app/agents/documentary_agent.py` |
+| Specialist orchestration | `backend/app/workflows/specialist_workflow.py` |
+| Evidence workers and writer | `backend/app/agents/documentary_research_agent.py`, `web_research_agent.py`, `writer_agent.py` |
 | Retrieval pipeline shared with evaluation | `backend/app/services/retrieval_pipeline.py` |
 | Generation and embeddings | Hugging Face |
 | Documents, vectors and indexes | MongoDB Atlas |
@@ -144,6 +153,10 @@ running the services individually.
 | Backend variable | Purpose |
 |---|---|
 | `LLM_PROVIDER=huggingface` | Selected generation provider |
+| `CHAT_STRATEGY=specialist` | Separate source workers and writer; optional planner/reviewer |
+| `PROVIDER_DAILY_REQUEST_LIMIT=50` | Shared daily HF request ceiling; zero blocks all |
+| `PROVIDER_BUDGET_PATH` | SQLite counter file; use persistent storage for durable limits |
+| `LLM_MAX_OUTPUT_TOKENS=768`, `MAX_HISTORY_CHARS=2000` | Output and history limits |
 | `HUGGINGFACE_API_KEY` | Hugging Face account key |
 | `HUGGINGFACE_MODEL` | Generation model available to the account; `MODEL_*` overrides are optional |
 | `MODEL_EMBEDDING`, `EMBEDDING_DIMENSIONS` | Embedding model and vector dimension |
@@ -155,7 +168,7 @@ running the services individually.
 
 The frontend uses `NEXT_PUBLIC_BACKEND_URL`. Defaults: frontend at `http://localhost:3000`, backend at `http://localhost:8000`. Provider keys remain on the backend. Restart it after changing its `.env`.
 
-Sign in, upload a text-based PDF or compatible CSV, then ask about the document. To test the web, select automatic mode and explicitly request an internet search.
+Sign in, upload a text-based PDF or compatible CSV, then ask about the document. To test web research, keep `CHAT_STRATEGY=specialist`, configure Tavily, restart and select Web only or Documents and web.
 
 For Render, [render.yaml](render.yaml) describes the backend. Enter secrets in Render's environment settings, including Hugging Face and Tavily keys: the local `.env` is not transferred automatically.
 

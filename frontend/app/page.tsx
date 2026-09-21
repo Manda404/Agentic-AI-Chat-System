@@ -8,6 +8,7 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { readChatStream, type ProgressEvent } from "./chat-stream";
 import {
   Bot,
   MessageSquare,
@@ -43,7 +44,7 @@ type AgentResult = {
 };
 
 type ToolResult = {
-  tool: "calculator" | "document_list" | "citation_validator" | "rechercher" | "rechercher_web" | "lire_passage";
+  tool: "calculator" | "document_list" | "citation_validator" | "rechercher" | "rechercher_web" | "lire_passage" | "comparer_passages" | "evidence_check";
   output: string;
   success: boolean;
   metadata: Record<string, unknown>;
@@ -91,6 +92,8 @@ type HealthResponse = {
   app: string;
   environment: string;
   llm_provider: string;
+  chat_strategy?: "baseline" | "agent" | "multi_agent" | "specialist";
+  agent_max_llm_calls?: number;
   llm_status?: "online" | "offline" | "unverified" | "checking";
   llm_checked_at?: string | null;
   llm_failure_reason?: string | null;
@@ -138,7 +141,7 @@ const MAX_ACTIVITY_LOGS = 100;
 export default function Home() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [input, setInput] = useState("");
-  const [answerMode, setAnswerMode] = useState<"auto" | "documents" | "general">("auto");
+  const [answerMode, setAnswerMode] = useState<"auto" | "documents" | "general" | "web" | "mixed">("auto");
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
@@ -153,6 +156,7 @@ export default function Home() {
   const collaboration = (lastResponse?.evaluation?.collaboration ?? []) as Array<{ from: string; to: string; message: string; questions?: string[]; sources?: Array<{ id: string; title: string; source: string }>; correction?: number }>;
   const answerStatus = (lastResponse?.evaluation?.answer as { status?: string } | undefined)?.status ?? "--";
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<ProgressEvent[]>([]);
 
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [email, setEmail] = useState("");
@@ -311,12 +315,6 @@ export default function Home() {
   useEffect(() => {
     void fetchHealth("Initial health probe");
   }, []);
-
-  useEffect(() => {
-    if (health?.llm_status !== "checking" && health?.llm_status !== "unverified") return;
-    const timer = window.setTimeout(() => void fetchHealth("Model startup check"), 2000);
-    return () => window.clearTimeout(timer);
-  }, [health]);
 
   const historyPayload = useMemo(
     () =>
@@ -810,10 +808,11 @@ export default function Home() {
     ]);
     setInput("");
     setLoading(true);
+    setProgress([]);
     appendLog("INFO", `Chat request started: ${nextMessage.slice(0, 72)}${nextMessage.length > 72 ? "..." : ""}`);
 
     try {
-      const response = await fetch(`${BACKEND_URL}/api/v1/chat`, {
+      const response = await fetch(`${BACKEND_URL}/api/v1/chat/stream`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -835,7 +834,10 @@ export default function Home() {
         throw new Error(errorText || "Backend request failed.");
       }
 
-      const data: ChatResponse = await response.json();
+      if (!response.body) throw new Error("Streaming is unavailable in this browser.");
+      const data = await readChatStream<ChatResponse>(response.body, (event) => {
+        setProgress((current) => [...current, event].slice(-40));
+      });
       setConversationId(data.conversation_id);
       setLastResponse(data);
       void fetchHealth("Post-chat model status");
@@ -891,7 +893,7 @@ export default function Home() {
   const modelCreditsExhausted = health?.llm_failure_reason === "llm_credits_exhausted";
   const modelBillingRequired = modelCreditsExhausted || health?.llm_failure_reason === "llm_payment_required";
   const modelStatusText = modelBillingRequired ? (modelCreditsExhausted ? "credits exhausted" : "billing required")
-    : modelTone === "neutral" ? (health?.llm_status === "checking" || health?.llm_status === "unverified" ? "checking…" : "unknown") : undefined;
+    : modelTone === "neutral" ? "not checked yet" : undefined;
   const modelNotice = modelBillingRequired
     ? `${health?.llm_provider === "huggingface" ? "Hugging Face" : "The model provider"} ${modelCreditsExhausted ? "reports that your monthly credits are exhausted" : "requires credits or a billing update"}. Add credits to the provider account or configure another provider to resume answers. Your indexed documents are still available.`
     : null;
@@ -1478,12 +1480,23 @@ export default function Home() {
                       style={styles.typingRow}
                       role="status"
                       aria-live="polite"
-                      aria-label="Assistant is thinking"
+                      aria-label="Assistant is working"
                     >
                       <span className="thinking-dot thinking-dot-1" style={styles.typingDot} />
                       <span className="thinking-dot thinking-dot-2" style={styles.typingDot} />
                       <span className="thinking-dot thinking-dot-3" style={styles.typingDot} />
+                      <span>{progress.at(-1)?.message ?? "Connecting…"}</span>
                     </div>
+                    {progress.length > 1 ? (
+                      <details style={{ marginTop: 12 }}>
+                        <summary>Agent activity ({progress.length})</summary>
+                        <ol style={{ margin: "8px 0", paddingLeft: 20 }}>
+                          {progress.map((event, index) => (
+                            <li key={index} style={{ marginTop: 6 }}>{event.message}</li>
+                          ))}
+                        </ol>
+                      </details>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
@@ -1521,11 +1534,14 @@ export default function Home() {
                 <label style={composerHintStyle}>
                   Answer using{" "}
                   <select aria-label="Answer source" value={answerMode} disabled={loading}
-                    onChange={(event) => setAnswerMode(event.target.value as "auto" | "documents" | "general")}>
-                    <option value="auto">Automatic — documents and web</option>
+                    onChange={(event) => setAnswerMode(event.target.value as "auto" | "documents" | "general" | "web" | "mixed")}>
+                    <option value="auto">{health?.chat_strategy && health.chat_strategy !== "baseline" ? "Automatic — documents and web" : "Automatic — documents"}</option>
                     <option value="documents">Documents only</option>
+                    {health?.chat_strategy === "specialist" && <option value="web">Web only — public sources</option>}
+                    {health?.chat_strategy === "specialist" && <option value="mixed">Documents and web — compare sources</option>}
                     <option value="general">General knowledge (no document sources)</option>
                   </select>
+                  {health?.chat_strategy === "specialist" && <span> · Up to {health.agent_max_llm_calls ?? 6} model calls per question</span>}
                 </label>
                 <textarea
                   value={input}
@@ -1679,9 +1695,14 @@ export default function Home() {
                     }
                     style={terminalLineStyle}
                   />
+                  {lastResponse?.evaluation ? <TerminalLine
+                    label={<Zap size={11} />}
+                    value={`LLM calls: ${String(lastResponse.evaluation.llm_calls ?? 0)} / ${String(lastResponse.evaluation.llm_call_budget ?? 1)} maximum per question`}
+                    style={terminalLineStyle}
+                  /> : null}
                   {agentBudget ? <TerminalLine
                     label={<Clock size={11} />}
-                    value={`Research: ${agentBudget.searches ?? 0}/2 searches, ${agentBudget.tool_calls ?? 0}/3 tools, ${agentBudget.llm_calls ?? 0}/4 LLM calls, ${agentBudget.elapsed_ms ?? 0} ms${teamBudget ? ` | Team: ${teamBudget.llm_calls ?? 0}/${teamBudget.llm_call_budget ?? 13} LLM calls` : ""}`}
+                    value={`Research: ${agentBudget.searches ?? 0}/2 searches, ${agentBudget.tool_calls ?? 0}/3 tools, ${agentBudget.llm_calls ?? 0}/4 LLM calls, ${agentBudget.elapsed_ms ?? 0} ms${teamBudget ? ` | Team: ${teamBudget.llm_calls ?? 0}/${teamBudget.llm_call_budget ?? 11} LLM calls` : ""}`}
                     style={terminalLineStyle}
                   /> : null}
                   <TerminalLine
@@ -1694,8 +1715,8 @@ export default function Home() {
                 {collaboration.length > 0 ? (
                   <section style={styles.terminalBlock} aria-label="Agent collaboration">
                     <div style={styles.terminalBlockTitle}>Agent collaboration — latest exchange</div>
-                    <p style={styles.smallMono}>Plan → research → synthesize → verify. At most one correction.</p>
-                    <p style={styles.smallMono}>{teamBudget?.llm_calls ?? 0}/13 LLM calls · {teamBudget?.searches ?? 0}/4 searches · {teamBudget?.corrections ?? 0}/1 correction</p>
+                    <p style={styles.smallMono}>{lastResponse?.evaluation?.architecture === "specialist" ? "Selected researchers → evidence → writer → optional review." : "Plan → research and write → verify. At most one correction."}</p>
+                    <p style={styles.smallMono}>{String(lastResponse?.evaluation?.llm_calls ?? 0)}/{String(lastResponse?.evaluation?.llm_call_budget ?? 0)} LLM calls</p>
                     <ol style={{ paddingLeft: 20 }}>
                       {collaboration.map((event, index) => (
                         <li key={index} style={styles.agentOutputCard}>

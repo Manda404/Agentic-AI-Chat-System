@@ -56,7 +56,7 @@ async def main(cases, owner_id):
         def build(strategy):
             return ChatWorkflow(memory_service=EvaluationMemory(), search_service=search,
                                 embedding_service=embedding, llm_service=llm, strategy=strategy)
-        return await compare_workflows(build('baseline'), build('multi_agent'), cases, owner_id)
+        return await compare_workflows(build('baseline'), build('specialist'), cases, owner_id)
     finally:
         search.close()
         if llm.client is not None:

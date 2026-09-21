@@ -125,7 +125,7 @@ class PipelineRegressions(unittest.IsolatedAsyncioTestCase):
         context.__aenter__.return_value = client
         embedder = HuggingFaceEmbeddingService()
         embedder.api_key = 'fake'
-        with patch('app.services.embedding_service.httpx.AsyncClient', return_value=context), patch.object(settings, 'embedding_dimensions', 2):
+        with patch('app.services.embedding_service.httpx.AsyncClient', return_value=context), patch.object(settings, 'embedding_dimensions', 2), patch('app.services.embedding_service.reserve_provider_call', new_callable=AsyncMock):
             vectors = await embedder.embed_texts([str(i) for i in range(65)])
         self.assertEqual([v[0] for v in vectors], list(range(65)))
         self.assertEqual(client.post.await_count, 3)

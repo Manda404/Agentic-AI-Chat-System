@@ -2,12 +2,21 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from tempfile import TemporaryDirectory
+from app.config.settings import settings
 
 from app.services.llm_service import LLMService
 from app.routers.health_router import health
 
 
 class ModelAvailabilityTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        budget = patch.object(settings, 'provider_budget_path', tmp.name + '/budget.sqlite3')
+        budget.start()
+        self.addCleanup(budget.stop)
+
     def service(self):
         with patch.object(LLMService, '_initialize_client'):
             service = LLMService()

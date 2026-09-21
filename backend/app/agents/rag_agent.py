@@ -1,8 +1,9 @@
 """Grounded generation for the baseline RAG workflow after retrieval, reranking and compression. Add source metadata to the generated answer; local validation controls publication."""
 
 from app.logger import logger
+from app.config.settings import settings
 from app.models.chat_models import AgentResult
-from app.services.llm_service import LLMService
+from app.services.llm_service import LLMService, generation_failure_reason
 from app.state import GraphState
 
 
@@ -34,8 +35,9 @@ class RAGAgent:
         # History is secondary context, never documentary evidence.
         conversation_history = "\n".join(
             f"{message.get('role', 'unknown')}: {message.get('content', '')}"
-            for message in state.conversation_context
+            for message in state.conversation_context[-10:]
         )
+        conversation_history = conversation_history[-settings.max_history_chars:] if settings.max_history_chars else ''
         # Prefer compressed context to bound the prompt size.
         retrieved_documents = state.compressed_context or self._format_retrieved_documents(documents)
 
@@ -69,7 +71,7 @@ class RAGAgent:
                 state,
             )
             state.draft_answer = state.rag_output
-            metadata = {"grounded": False, "fallback": True, "reason": "llm_unavailable"}
+            metadata = {"grounded": False, "fallback": True, "reason": generation_failure_reason(exc)}
 
         logger.bind(
             conversation_id=state.conversation_id,

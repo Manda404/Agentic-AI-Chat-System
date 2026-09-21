@@ -1,20 +1,40 @@
-# Step-by-step operation
+# Step-by-step specialist workflow
 
-The current architecture uses four collaborating Hugging Face agents and three read-only search/passage tools. The team is limited to one correction, thirteen LLM calls and a default 90-second overall timeout.
+1. Startup builds services without an LLM probe. The default strategy is specialist.
+2. Uploads extract and index owner-scoped document fragments; embeddings may use HF.
+3. The router handles greetings, arithmetic, inventory and general answers directly.
+4. Research requests honor documents/web/mixed modes. Auto uses conservative local
+   routing or optional LLM planning. Explicit modes bypass paid planning.
+5. Only selected researchers run. Document research uses authorized search/read/compare;
+   web research uses Tavily. Each can reformulate or select discovered evidence in
+   at most two decisions. Neither generates an answer or sees the other's excerpts.
+6. A bounded, interleaved evidence bundle is handed to WriterAgent. It produces
+   the only final answer, with citations and explicit missing-source instructions.
+7. Optional EvidenceVerificationAgent reviews the answer and evidence. One writing
+   correction is allowed only when rewrite and re-review fit in the hard budget.
+   A missing-evidence verdict abstains instead of starting unlimited research.
+8. Local citation, publication and secret checks always run before final output.
+   Citation rejection reports missing, invalid or lexically unsupported references,
+   rather than asking for a document after a successful web search. No retry is added.
 
-1. On startup, `ApplicationServices` builds memory, search, embedding, generation and authentication services, then compiles the outer graph and team subgraph.
-2. An authenticated user imports PDF/CSV files. The backend extracts text, chunks it, adds ownership/visibility, prepares embeddings and writes MongoDB fragments. Vector failures are reported; textless PDFs are rejected.
-3. For a question, the backend loads existing owner-scoped history before storing the current message. There is no answer cache or parallel conversation checkpoint.
-4. The local router honors `documents`, `general` and `auto`. Automatic mode prioritizes documentary research except for greetings, standalone calculations, explicit inventory requests and supplied-text transformations. `general` bypasses retrieval; `documents` blocks web search.
-5. The planner defines an objective and subquestions. The researcher chooses its tools. Document search runs text and vector retrieval in parallel, with the same query and access scope, then applies RRF, reranking and compression. Tavily provides optional public web evidence. Passage reads recheck current permissions.
-6. The researcher sends evidence and a draft to the synthesizer. The synthesizer writes a cited answer, requests specific missing evidence or abstains. The verifier approves, rejects, requests additional research or requests a writing correction. Only one return is allowed for the whole team; a second request causes abstention.
-7. Local checks validate the draft, required tools and citations. An existing citation does not prove that its associated claim is true. The verdict explicitly retains this limitation.
-8. The finalizer publishes the validated answer, clarification or abstention; the secret filter checks the final text. The API returns the answer and diagnostics, and conversation history stores the completed turn.
+If a researcher's next action is invalid after a successful search, research ends
+and existing evidence reaches the writer. The researcher's diagnostic records
+`invalid_agent_action` with `handoff_existing_evidence`; it does not add a retry.
+With no collected evidence, the response still abstains. Access failures remain blocking.
 
-Greetings, calculations and inventory requests require no LLM generation. `SummaryAgent` handles direct answers and transformations; `RAGAgent` is retained for the simple `baseline` evaluation strategy.
+For explicit latest/recent news requests without a year, the web researcher applies
+Tavily's news topic and a one-week window (one day for today, one month if requested).
+The window comes from the user's question and survives model query reformulation.
+General and historical questions retain unfiltered search. Returned publication dates
+are included in evidence; filters alone do not prove that each reported event is recent.
+9. The SSE endpoint streams public stages and returns the final response. History
+   is owner-scoped. Researchers' diagnostics contain evidence counts, not drafts.
 
-The research loop runs inside the team's `researcher` node. The `documentary` outer node contains the team subgraph. Local citation failure does not trigger another generation loop.
+Default limits: 6 LLM calls total; 2 decisions per researcher; 90-second global
+research timeout. Optional LLM planner/reviewer are disabled; enable through
+AGENT_LLM_PLANNING / AGENT_LLM_VERIFICATION. Research reserves the writer's call.
+The daily HF cap also counts embedding batches; it does not cover Tavily.
 
-Diagnostics include `evaluation.collaboration`, `evaluation.documentary_team`, `evaluation.documentary_agent`, `evaluation.latency_ms`, `evaluation.component_latency_ms`, `retrieval_metrics` and `evaluation.answer`. The frontend displays agent exchanges after the response, not as a live stream.
-
-See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md) for contracts, [RAG_SYSTEM.md](RAG_SYSTEM.md) for parallel retrieval, and [EVALUATION.md](EVALUATION.md) for verification limits.
+Diagnostics: evaluation.calls_by_role, source_status, specialist_workflow,
+collaboration, tool_results and evaluation.answer. Baseline and legacy comparison
+modes remain available; see [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md).

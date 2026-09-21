@@ -8,6 +8,7 @@ from enum import Enum
 from openai import AsyncOpenAI
 from app.prompts import LLMPrompts
 from app.config.settings import settings
+from app.services.provider_budget import ProviderBudgetError, reserve_provider_call
 from app.logger import logger
 from app.models.chat_models import CorrectiveRAGReview, CriticReview, PlannerDecision, SafetyReview
 from pydantic import BaseModel, ValidationError
@@ -39,6 +40,8 @@ TModel = TypeVar("TModel", bound=BaseModel)
 def generation_failure_reason(exc: Exception) -> str:
     """Classify billing failures without exposing provider response bodies."""
     from openai import APIStatusError
+    if isinstance(exc, ProviderBudgetError):
+        return exc.reason
     if isinstance(exc, APIStatusError) and exc.status_code == 402:
         if 'depleted your monthly included credits' in str(exc.body).lower():
             return 'llm_credits_exhausted'
@@ -133,11 +136,14 @@ class LLMService:
         elif not model:
             model = self.get_model_for_capability(ModelCapability.QUESTION_ANSWERING)
 
-        logger.bind(model=model, temperature=temperature, max_tokens=max_tokens).info(
-            "Generating with HuggingFace Router"
-        )
+        max_tokens = min(max_tokens, settings.llm_max_output_tokens)
         
         try:
+          if settings.llm_provider != 'ollama':
+              await reserve_provider_call()
+          logger.bind(model=model, temperature=temperature, max_tokens=max_tokens).info(
+              "Generating with configured provider"
+          )
           completion = await self.client.chat.completions.create(
                 model=model,
                 messages=[
@@ -155,6 +161,11 @@ class LLMService:
           self.last_call_reason = None
           self.last_call_at = datetime.now(timezone.utc).isoformat()
           logger.info(f"Generated {len(response)} characters")
+          usage = getattr(completion, 'usage', None)
+          if usage is not None:
+              logger.bind(model=model, prompt_tokens=usage.prompt_tokens,
+                          completion_tokens=usage.completion_tokens,
+                          total_tokens=usage.total_tokens).info("LLM token usage")
             
           return response
         except Exception as e:

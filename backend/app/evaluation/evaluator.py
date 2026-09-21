@@ -33,7 +33,7 @@ class WorkflowEvaluator:
                     "metrics": metrics,
                     "latency_ms": round((time.perf_counter() - started) * 1000, 2),
                     "llm_calls": response.evaluation.get("llm_calls", 0),
-                    "documentary_tool_calls": sum(item.tool in {"rechercher", "lire_passage"} for item in response.tool_results),
+                    "documentary_tool_calls": sum(item.tool in {"rechercher", "rechercher_web", "lire_passage", "comparer_passages"} for item in response.tool_results),
                     "source_count": response.evaluation.get("citation_validation", {}).get("valid_label_count", 0),
                     "answer_status": response.evaluation.get("answer", {}).get("status"),
                     "failure_reason": response.evaluation.get("answer", {}).get("reason"),

@@ -40,8 +40,9 @@ class SummaryAgent:
         # Direct answer: use the message and short history without document retrieval.
         context = "\n".join(
             f"{message.get('role', 'unknown')}: {message.get('content', '')}"
-            for message in state.conversation_context
+            for message in state.conversation_context[-10:]
         )
+        context = context[-settings.max_history_chars:] if settings.max_history_chars else ''
         if state.correction_attempted and state.critic_feedback:
             context += "\nPrevious draft: " + (state.draft_answer or "") + "\nQuality feedback: " + state.critic_feedback
         summary = await self.llm_service.summarize(state.user_message, context)

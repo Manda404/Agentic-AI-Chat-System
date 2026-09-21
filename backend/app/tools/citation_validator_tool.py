@@ -10,7 +10,7 @@ class CitationValidatorTool:
     """Check citation presence and range, with an optional lexical-support signal."""
 
     name = "citation_validator"
-    _CITATION_PATTERN = re.compile(r"\[(\d+)\]")
+    _CITATION_PATTERN = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
     _TERM_PATTERN = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9_]{3,}")
 
     def __init__(
@@ -27,7 +27,7 @@ class CitationValidatorTool:
 
     def run(self, answer: str, documents: list[SearchResult]) -> ToolResult:
         answer_body = answer.split("\n\nSources:", 1)[0]
-        cited_labels = sorted({int(value) for value in self._CITATION_PATTERN.findall(answer_body)})
+        cited_labels = sorted(self._labels(answer_body))
         valid_labels = set(range(1, len(documents) + 1))
         invalid_labels = sorted(set(cited_labels) - valid_labels)
         missing = bool(documents) and not cited_labels
@@ -41,6 +41,12 @@ class CitationValidatorTool:
         # successful but explicitly marked as skipped in metadata.
         support_failed = bool(unsupported_labels) and self.require_support
         success = not documents or (not missing and not invalid_labels and not support_failed)
+        failure_reason = None
+        if not success:
+            failure_reason = (
+                "citations_missing" if missing else
+                "citations_invalid" if invalid_labels else "citations_unsupported"
+            )
 
         if not documents:
             output = "Validation skipped: no RAG documents available."
@@ -61,6 +67,7 @@ class CitationValidatorTool:
             output=output,
             success=success,
             metadata={
+                "failure_reason": failure_reason,
                 "cited_labels": cited_labels,
                 "valid_label_count": len(valid_labels),
                 "invalid_labels": invalid_labels,
@@ -89,8 +96,7 @@ class CitationValidatorTool:
         for label in cited_labels:
             if label < 1 or label > len(documents):
                 continue
-            citation_pattern = re.compile(rf"\[{label}\]")
-            claim_text = " ".join(sentence for sentence in sentences if citation_pattern.search(sentence))
+            claim_text = " ".join(sentence for sentence in sentences if label in self._labels(sentence))
             claim_terms = self._terms(self._CITATION_PATTERN.sub(" ", claim_text))
             document = documents[label - 1]
             source_terms = self._terms(f"{document.title} {document.snippet}")
@@ -100,6 +106,14 @@ class CitationValidatorTool:
                 "overlap_terms": overlap[:12],
             }
         return support
+
+    def _labels(self, text: str) -> set[int]:
+        """Accept single labels and comma-separated groups without inventing labels."""
+        return {
+            int(value)
+            for group in self._CITATION_PATTERN.findall(text)
+            for value in group.split(",")
+        }
 
     def _terms(self, text: str) -> set[str]:
         """Tokenize text for a lightweight, auditable citation-support signal."""

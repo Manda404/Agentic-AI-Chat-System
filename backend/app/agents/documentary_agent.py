@@ -10,6 +10,8 @@ from app.models.chat_models import AgentResult, SearchResult, ToolResult
 from app.models.documentary_models import DocumentaryAction
 from app.services.llm_service import generation_failure_reason
 from app.state import GraphState
+from app.services.progress import report_progress
+from app.services.evidence_preparation import EvidencePreparation
 
 
 class DocumentaryAgent:
@@ -33,6 +35,8 @@ class DocumentaryAgent:
             observations.append({'action': 'plan', 'success': True, 'plan': state.metadata['research_plan']})
         if state.metadata.get('collaboration_request'):
             observations.append({'action': 'correction_request', 'success': True, 'request': state.metadata['collaboration_request']})
+            observations.append({'action': 'previous_answer', 'success': True,
+                                 'text': (state.draft_answer or '').split('\n\nSources:', 1)[0][:8000]})
         started = time.perf_counter()
         state.evaluation['documentary_agent'] = counts
         state.plan = ['route', 'documentary_agent (bounded tools)', 'validate', 'finalize']
@@ -52,18 +56,21 @@ class DocumentaryAgent:
 
     async def _loop(self, state, ledger, observations, counts):
         for _ in range(self.MAX_LLM_CALLS):
-            passages, visible = self._visible_passages(ledger)
+            audited = EvidencePreparation().run(state, list(ledger.values()))
+            passages, visible = self._visible_passages({item.document_id: item for item in audited})
             allowed = ['clarify', 'abstain']
             if visible:
                 allowed.append('answer')
             # Reserve the last decision for an answer, clarification or abstention.
-            if counts['llm_calls'] < self.MAX_LLM_CALLS - 1 and counts['tool_calls'] < self.MAX_TOOLS:
+            if not state.metadata.get('revision_only') and counts['llm_calls'] < self.MAX_LLM_CALLS - 1 and counts['tool_calls'] < self.MAX_TOOLS:
                 if counts['searches'] < self.MAX_SEARCHES:
                     allowed.append('rechercher')
                     if state.metadata.get('request_mode', 'auto') == 'auto' and getattr(self.tools, 'web_available', False) is True:
                         allowed.append('rechercher_web')
                 if any(not key.startswith('web:') for key in ledger):
                     allowed.append('lire_passage')
+                if len(ledger) >= 2 and callable(getattr(self.tools, 'comparer_passages', None)):
+                    allowed.append('comparer_passages')
             budget = {'allowed_actions': allowed,
                       'searches_remaining': self.MAX_SEARCHES - counts['searches'],
                       'tools_remaining': self.MAX_TOOLS - counts['tool_calls'],
@@ -91,6 +98,7 @@ class DocumentaryAgent:
                 self._fail(state, 'no_documents' if action.action == 'answer' and not visible else 'agent_budget_exhausted')
                 return
             if action.action == 'answer':
+                report_progress('drafting', 'Research and writing completed; preparing the cited answer…')
                 # External validation sees the exact excerpts used for the final decision.
                 state.search_results = visible
                 state.reranked_results = visible
@@ -123,6 +131,10 @@ class DocumentaryAgent:
         self._fail(state, 'agent_budget_exhausted')
 
     async def _execute(self, state, action, ledger, observations, counts):
+        messages = {'rechercher': 'Searching document passages…',
+                    'rechercher_web': 'Searching the web…', 'lire_passage': 'Reading a selected passage…',
+                    'comparer_passages': 'Comparing two discovered passages…'}
+        report_progress('research', messages[action.action])
         counts['tool_calls'] += 1
         observation = {'action': action.action, 'success': False}
         try:
@@ -147,6 +159,12 @@ class DocumentaryAgent:
                         ledger[key] = document
                 observation.update(query=action.query, passage_ids=[item.document_id for item in documents if item.document_id])
                 state.retrieval_metrics.setdefault('search_attempts', []).append(metrics)
+            elif action.action == 'comparer_passages':
+                documents, comparison = await self.tools.comparer_passages(
+                    action.passage_ids, owner_id=state.metadata.get('user_id'), discovered=dict(ledger))
+                for document in documents:
+                    ledger[document.document_id] = document
+                observation.update(comparison=comparison)
             else:
                 document = await self.tools.lire_passage(action.passage_id, owner_id=state.metadata.get('user_id'),
                                                           allowed_ids={key for key in ledger if not key.startswith('web:')})
@@ -155,6 +173,9 @@ class DocumentaryAgent:
                 ledger[action.passage_id] = document.model_copy(update={'embedding': None})
                 observation.update(passage_id=action.passage_id)
             observation['success'] = True
+            report_progress('evidence', f'{len(documents)} passages returned by the search.'
+                            if action.action in {'rechercher', 'rechercher_web'} else
+                            'Passage comparison completed.' if action.action == 'comparer_passages' else 'Selected passage read.')
         except PermissionError:
             # Revoked access forbids answering from the earlier in-memory copy.
             self._fail(state, 'passage_unavailable')
@@ -164,6 +185,8 @@ class DocumentaryAgent:
         except Exception:
             observation['error'] = 'tool_unavailable'
         observations.append(observation)
+        if not observation['success']:
+            report_progress('research', 'The research tool was unavailable or could not complete this action.')
         state.tool_results.append(ToolResult(tool=action.action, success=observation['success'],
                                              output=json.dumps(observation, ensure_ascii=False), metadata=observation))
 
@@ -193,7 +216,7 @@ class DocumentaryAgent:
     @staticmethod
     def _history(state):
         text = '\n'.join(f"{item.get('role', 'unknown')}: {item.get('content', '')}" for item in state.conversation_context[-10:])
-        return text[-4000:]
+        return text[-settings.max_history_chars:] if settings.max_history_chars else ''
 
     @staticmethod
     def _fail(state, reason):

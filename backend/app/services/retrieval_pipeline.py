@@ -5,9 +5,11 @@ from app.agents.search_agent import SearchAgent
 from app.agents.hybrid_retriever_agent import HybridRetrieverAgent
 from app.agents.reranker_agent import RerankerAgent
 from app.agents.context_compression_agent import ContextCompressionAgent
+from app.services.evidence_preparation import EvidencePreparation
 from app.config.settings import settings
 from app.models.chat_models import AgentResult
 from app.services.mongo_vector_store import MongoVectorStore
+from app.services.embedding_service import request_embedding_cache
 from app.state import GraphState
 
 
@@ -22,9 +24,14 @@ class RetrievalPipeline:
         self.compressor = ContextCompressionAgent(None, max_chars=settings.max_rag_context_chars)
 
     async def run(self, state: GraphState) -> None:
+        with request_embedding_cache():
+            await self._run(state)
+
+    async def _run(self, state: GraphState) -> None:
         text_result, hybrid_result, _ = await self.hybrid.run_parallel(state, self.search)
         state.record_result(text_result)
         state.record_result(hybrid_result)
+        state.search_results = EvidencePreparation().run(state, state.search_results)
         for name, component in (('reranker', self.reranker), ('context_compression', self.compressor)):
             started = time.perf_counter()
             try:

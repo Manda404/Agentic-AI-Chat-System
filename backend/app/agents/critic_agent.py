@@ -16,7 +16,7 @@ class CriticAgent:
                 issues.append('No documentary evidence available.')
             if not state.evaluation.get('citation_validation', {}).get('passed', False):
                 issues.append('Citations are missing or invalid.')
-        if any(not result.success for result in state.tool_results if result.tool not in {"rechercher", "rechercher_web", "lire_passage"}):
+        if any(not result.success for result in state.tool_results if result.metadata.get('required', True) and result.tool not in {"rechercher", "rechercher_web", "lire_passage", "comparer_passages"}):
             issues.append('A required tool failed.')
         state.critic_passed = not issues
         state.critic_score = None

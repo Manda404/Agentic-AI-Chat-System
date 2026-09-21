@@ -20,9 +20,15 @@ class CitationValidatorAgent:
             "passed": result.success,
             **result.metadata,
         }
+        if not result.success:
+            state.metadata.setdefault("answer_failure", result.metadata["failure_reason"])
         logger.bind(
             conversation_id=state.conversation_id,
             citation_validation_passed=result.success,
+            citation_failure_reason=result.metadata["failure_reason"],
+            cited_labels=result.metadata["cited_labels"],
+            valid_label_count=result.metadata["valid_label_count"],
+            invalid_labels=result.metadata["invalid_labels"],
         ).info("Citation validation completed.")
         return AgentResult(
             agent="citation_validator",

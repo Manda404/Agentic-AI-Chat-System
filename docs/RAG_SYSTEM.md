@@ -1,6 +1,16 @@
+# Current specialist workflow
+
+DocumentaryResearchAgent and WebResearchAgent return evidence only. WriterAgent
+produces one answer. The optional planner/reviewer and all researcher calls share
+a hard default cap of six. Web-only mode bypasses document retrieval; mixed mode
+collects both sources. See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md).
+
+The retrieval implementation below is shared by specialist and legacy comparison
+workflows. Any older team-loop descriptions refer to legacy multi_agent only.
+
 # Current document pipeline
 
-The current workflow uses Hugging Face and four collaborating agents, followed by local checks. The team may make one correction and uses at most thirteen LLM calls within a default 90-second deadline. See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md).
+The current workflow uses Hugging Face and four collaborating agents, followed by local checks. The team may make one correction and uses at most eleven LLM calls within a default 90-second deadline. See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md).
 
 ## Ingestion
 
@@ -42,9 +52,28 @@ There is no online CRAG grader. These four technical components do not generate 
 
 ## Generation, collaboration and validation
 
-The planner provides an objective and subquestions. The researcher sees the question, history, plan, observations and selected passages. It can search, read a discovered fragment, draft an answer, clarify or abstain. The synthesizer writes from that evidence; the verifier may request additional research or a writing correction. The team permits one return, at most four searches, six tools and thirteen LLM calls overall. The simple `baseline` retains at most one generation call.
+The planner provides an objective and subquestions. The researcher sees the question, history, plan, observations and selected passages. It can search, read a discovered fragment, draft an answer, clarify or abstain. DocumentaryAgent also writes the final candidate; there is no separate synthesizer. The internal EvidencePreparation service filters empty/identical excerpts before labels are assigned; it is not an agent. The verifier may request additional research or a writing-only correction (tools disabled). The team permits one return, at most four searches, six research tool actions and eleven LLM calls overall. The default `baseline` retains at most one generation call.
 
 Citation checks validate presence and range with optional lexical support controlled by `CITATION_SUPPORT_REQUIRED`. They do not establish semantic entailment or assign a truth score. Local validation failure causes abstention without regeneration. Arithmetic and inventory tools do not use the generator.
+
+Numeric citations may be individual (`[1]`) or comma-separated (`[1, 2]`); every
+label is checked. A source list alone does not validate an uncited answer body.
+Failures expose `citations_missing`, `citations_invalid` or `citations_unsupported`
+in answer diagnostics and a specific user message. Logs include label numbers and
+the failure reason without recording the answer text. Validation adds no LLM call.
+Writer notation such as `[n2, n4, n5]` is converted locally to `[2][4][5]` before
+validation; unknown labels still cause rejection. This is formatting repair, not
+semantic verification. Both research and writing receive the current UTC date.
+Explicit recent-news searches use Tavily `topic=news` with `time_range` (week by
+default, day for today, month when requested); explicit-year requests are excluded
+from this heuristic. Publication dates supplied by Tavily are retained in snippets.
+See [Tavily date filters](https://help.tavily.com/articles/3347142954-best-practices).
+
+Malformed or disallowed researcher decisions no longer discard evidence already
+collected through authorized tools: the worker stops and hands it to the writer.
+No automatic decision retry is made. Without evidence, the invalid-action failure
+remains blocking. Permission errors are not covered by this recovery. Rejected
+model output never becomes evidence; the writer's citations are still validated.
 
 ## Indexes and migration
 
@@ -67,3 +96,5 @@ Graph changes do not change storage identities. The earlier ID migration remains
 No OCR or robust reconstruction of PDF tables and columns. Chunking is character-based, not token-based. The default embedding model and some lexical heuristics favor English. The researcher can reformulate using history, but conversational resolution quality still needs evaluation. Candidate limits and thresholds require calibration on business data. Changed file versions do not automatically remove older fragments.
 
 Semantic reranking and experimental components must be evaluated against the same text/hybrid reference path. Their presence does not guarantee better answers. Local tests cover concurrent start, identical fusion, outages, cancellation and owner isolation; provider-backed quality remains a separate evaluation.
+
+The researcher can select `comparer_passages` for two discovered excerpts, rechecking documentary access. The planner receives a bounded metadata inventory and the verifier receives local citation/numeric checks before their existing LLM calls. These support tools do not add generation or embeddings; see [AGENTS.md](AGENTS.md) for limits.

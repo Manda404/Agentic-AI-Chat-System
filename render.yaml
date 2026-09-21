@@ -12,6 +12,14 @@ services:
         value: production
       - key: LLM_PROVIDER
         value: huggingface
+      - key: CHAT_STRATEGY
+        value: specialist
+      - key: LLM_MAX_OUTPUT_TOKENS
+        value: "768"
+      - key: PROVIDER_DAILY_REQUEST_LIMIT
+        value: "50"
+      - key: HUGGINGFACE_MODEL
+        value: Qwen/Qwen3-4B-Instruct-2507
       - key: API_PREFIX
         value: /api/v1
       - key: BACKEND_CORS_ORIGINS
@@ -23,13 +31,13 @@ services:
       - key: DOCUMENTARY_AGENT_TIMEOUT_SECONDS
         value: "90"
       - key: MODEL_SUMMARIZATION
-        value: deepseek-ai/DeepSeek-V4-Pro
+        value: ""
       - key: MODEL_CODE_GENERATION
-        value: Qwen/Qwen2.5-Coder-7B-Instruct
+        value: ""
       - key: MODEL_QUESTION_ANSWERING
-        value: Qwen/Qwen3-4B-Instruct-2507
+        value: ""
       - key: MODEL_REASONING
-        value: deepseek-ai/DeepSeek-V4-Pro
+        value: ""
       - key: MODEL_EMBEDDING
         value: BAAI/bge-small-en-v1.5
       - key: SEMANTIC_RERANKER_ENABLED

@@ -1,0 +1,45 @@
+"""Evidence-only researcher decisions. No final-answer action exists."""
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class ResearchDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    action: Literal['search', 'read', 'compare', 'finish']
+    query: str | None = Field(default=None, min_length=1, max_length=500)
+    passage_ids: list[str] | None = Field(default=None, min_length=1, max_length=2)
+    selected_ids: list[str] | None = Field(default=None, min_length=1, max_length=5)
+
+    @model_validator(mode='after')
+    def arguments(self):
+        if self.selected_ids is not None and (self.action != 'finish' or len(set(self.selected_ids)) != len(self.selected_ids)):
+            raise ValueError('Only finish can select distinct evidence IDs.')
+        if self.selected_ids and any(not key.strip() or len(key) > 200 for key in self.selected_ids):
+            raise ValueError('Invalid selected evidence ID.')
+        if (self.action == 'search') != (self.query is not None):
+            raise ValueError('Only search requires a query.')
+        expected = {'read': 1, 'compare': 2}.get(self.action)
+        if expected:
+            if not self.passage_ids or len(set(self.passage_ids)) != expected or len(self.passage_ids) != expected:
+                raise ValueError('Wrong passage count.')
+            if any(not key.strip() or len(key) > 200 for key in self.passage_ids):
+                raise ValueError('Invalid passage ID.')
+        elif self.passage_ids is not None:
+            raise ValueError('Unexpected passage IDs.')
+        return self
+
+
+class SourcePlan(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    objective: str = Field(min_length=1, max_length=600)
+    sources: Literal['documents', 'web', 'both']
+    document_query: str = Field(default='', max_length=500)
+    web_query: str = Field(default='', max_length=500)
+
+    @model_validator(mode='after')
+    def queries(self):
+        if self.sources in {'documents', 'both'} and not self.document_query.strip():
+            raise ValueError('Document query required.')
+        if self.sources in {'web', 'both'} and not self.web_query.strip():
+            raise ValueError('Public query required.')
+        return self
