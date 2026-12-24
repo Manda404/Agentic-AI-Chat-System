@@ -28,10 +28,34 @@ class SpecialistState(TypedDict):
     corrections: int
 
 
+def build_evidence(state, documents, sources):
+    """Bound the ordered evidence and store exactly what the writer sees and may cite."""
+    excerpts = ContextCompressionAgent(None)
+    docs = EvidencePreparation().run(state, documents)[:settings.max_rag_documents]
+    payload, retained = [], []
+    per_doc = max(0, settings.max_rag_context_chars // max(1, len(docs)) - 350)
+    # A full passage from read/compare is reduced around the question and the queries that found it.
+    terms = excerpts._terms(' '.join([state.user_message, *state.metadata.get('evidence_queries', [])]))
+    for doc in docs:
+        item = {'label': len(payload) + 1, 'kind': 'web' if doc.document_id.startswith('web:') else 'document',
+                'id': doc.document_id, 'title': doc.title[:100], 'source': (doc.file_name or doc.source)[:200],
+                'text': excerpts._select_evidence(doc.snippet, terms, per_doc)}
+        if not item['text'].strip() or len(json.dumps(payload + [item], ensure_ascii=False)) > settings.max_rag_context_chars:
+            continue
+        payload.append(item)
+        retained.append(doc.model_copy(update={'snippet': item['text'], 'embedding': None}))
+    state.search_results = state.reranked_results = retained
+    state.metadata['context_document_count'] = len(retained)
+    state.compressed_context = json.dumps(payload, ensure_ascii=False)
+    state.evaluation['source_status'] = {kind: ('not_requested' if kind not in
+        ({'documents', 'web'} if sources == 'both' else {sources}) else
+        'available' if any(item['kind'] == ('document' if kind == 'documents' else 'web') for item in payload) else 'unavailable_or_empty')
+        for kind in ('documents', 'web')}
+
+
 class SpecialistWorkflow:
     def __init__(self, llm, tools):
         self.llm, self.tools = llm, tools
-        self.excerpts = ContextCompressionAgent(None)
         self.planner = SourcePlanningAgent()
         self.documentary = DocumentaryResearchAgent(tools)
         self.web = WebResearchAgent(tools)
@@ -79,33 +103,13 @@ class SpecialistWorkflow:
         return ctx
 
     def _evidence(self, ctx):
-        state = ctx['state']
         # Round-robin avoids starving either source type in mixed requests.
         merged = []
         for i in range(max(len(ctx['documents']), len(ctx['web']))):
             for group in (ctx['documents'], ctx['web']):
                 if i < len(group):
                     merged.append(group[i])
-        docs = EvidencePreparation().run(state, merged)[:settings.max_rag_documents]
-        payload, retained = [], []
-        per_doc = max(0, settings.max_rag_context_chars // max(1, len(docs)) - 350)
-        # A full passage from read/compare is reduced around the question and the queries that found it.
-        terms = self.excerpts._terms(' '.join([state.user_message, *state.metadata.get('evidence_queries', [])]))
-        for doc in docs:
-            item = {'label': len(payload) + 1, 'kind': 'web' if doc.document_id.startswith('web:') else 'document',
-                    'id': doc.document_id, 'title': doc.title[:100], 'source': (doc.file_name or doc.source)[:200],
-                    'text': self.excerpts._select_evidence(doc.snippet, terms, per_doc)}
-            if not item['text'].strip() or len(json.dumps(payload + [item], ensure_ascii=False)) > settings.max_rag_context_chars:
-                continue
-            payload.append(item)
-            retained.append(doc.model_copy(update={'snippet': item['text'], 'embedding': None}))
-        state.search_results = state.reranked_results = retained
-        state.metadata['context_document_count'] = len(retained)
-        state.compressed_context = json.dumps(payload, ensure_ascii=False)
-        state.evaluation['source_status'] = {kind: ('not_requested' if kind not in
-            ({'documents', 'web'} if ctx['plan'].sources == 'both' else {ctx['plan'].sources}) else
-            'available' if any(item['kind'] == ('document' if kind == 'documents' else 'web') for item in payload) else 'unavailable_or_empty')
-            for kind in ('documents', 'web')}
+        build_evidence(ctx['state'], merged, ctx['plan'].sources)
 
     async def _write(self, ctx):
         report_progress('drafting', 'Writing one answer from the collected evidence…')

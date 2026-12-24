@@ -9,7 +9,7 @@ from app.models.chat_models import AgentResult
 
 class WriterAgent:
     async def run(self, state, budget):
-        payload = {'question': state.user_message, 'evidence': json.loads(state.compressed_context),
+        payload = {'question': state.user_message, 'goal': state.metadata.get('objective'), 'evidence': json.loads(state.compressed_context),
                    'current_date_utc': datetime.now(timezone.utc).date().isoformat(),
                    'allowed_citations': [f'[{i}]' for i in range(1, len(state.selected_documents) + 1)],
                    'source_status': state.evaluation.get('source_status'),

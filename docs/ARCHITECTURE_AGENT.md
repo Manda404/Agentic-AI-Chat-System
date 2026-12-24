@@ -1,6 +1,37 @@
-# Specialist research and writing architecture
+# Agent architecture
 
-`CHAT_STRATEGY=specialist` is the default. The source-specific researchers never
+## Autonomous strategy (default)
+
+With `CHAT_STRATEGY=autonomous`, one agent chooses every step from what it already knows.
+
+```mermaid
+flowchart LR
+    Q[Question] --> D[Decide]
+    D -->|search, read, compare| A[Act]
+    A -->|new evidence| D
+    D -->|enough evidence| W[Write]
+    W --> V[Verify]
+    V -->|evidence missing| D
+    V -->|wording to fix| W
+    V -->|approved| L[Local checks]
+    D -->|ambiguous request| U[Ask the user]
+    D -->|nothing found| X[Abstain]
+```
+
+`AutonomousAgent` decides, `WriterAgent` writes and `EvidenceVerificationAgent` always reviews. The model chooses the steps; code in `autonomous_workflow.py` enforces the limits:
+
+- **Budget:** at most `AUTONOMOUS_MAX_LLM_CALLS` calls (10 by default, 4 to 20). Two are always kept for writing and reviewing. After 60% of the time limit, research stops and writing starts.
+- **Sources:** `documents` never uses the web and `web` never uses documents. `mixed` must try both before answering. At most three web searches per question.
+- **Permissions:** the agent only sees labels such as `P1`. Reading a passage checks access again, and lost access stops the request.
+- **Privacy:** once private passages or the conversation are visible to the agent, a web query keeps only words from the current question or from public web results. In `auto` mode the agent may send the question itself to the web; use `documents` to prevent this.
+- **Progress:** a repeated search is not executed. One invalid decision can be retried; a second one ends the research.
+- **Clarification:** the agent can ask one question before it has found evidence, but not twice in a row.
+
+An answer rejected by the verifier is never published. The verifier is a model too, so approval does not prove that the answer is true.
+
+## Specialist strategy
+
+`CHAT_STRATEGY=specialist` follows a fixed path with fewer calls. The source-specific researchers never
 write final answers. WriterAgent is the sole answer generator.
 
 | Graph node | Class | Responsibility |
@@ -29,7 +60,7 @@ their numbers, including invalid ones. Researcher/writer prompts carry the UTC d
 Recent-news intent selects a local Tavily news/time-range policy from the original
 question, so a reformulated query cannot drop the selected freshness filter.
 
-## Decisions and tools
+### Decisions and tools
 
 ResearchDecision permits search(query), read(passage_ids), compare(passage_ids)
 or finish(selected_ids). Unknown fields and final answers are rejected. Tools
@@ -44,7 +75,7 @@ The writer does not call tools or conduct searches. The verifier uses local
 EvidenceCheckTool diagnostics plus semantic LLM review. Numeric differences are
 hints, not proof of truth or contradiction.
 
-## Budgets and correction
+### Budgets and correction
 
 AGENT_MAX_LLM_CALLS=6 is a hard request-wide cap. AGENT_LLM_PLANNING=false and
 AGENT_LLM_VERIFICATION=false are economical defaults; local source routing and
@@ -62,7 +93,7 @@ draft. The 90-second global timeout includes every stage.
 Provider daily limits are separate and cover HF embeddings as well as generation;
 Tavily is not part of that monetary/request budget. No startup probe is sent.
 
-## Diagnostics and validation
+### Diagnostics and validation
 
 Public progress is streamed over SSE. evaluation.calls_by_role records real
 attempts; specialist_workflow records cap and optional stages. source_status
@@ -82,5 +113,5 @@ timeout, concurrency and provider failures. Provider tests use doubles.
 baseline remains a simple comparison: retrieval, one generation, then local checks.
 Explicit web/mixed modes route through specialist even with CHAT_STRATEGY=baseline.
 The older agent and multi_agent strategies were removed; the backend refuses to start with them.
-The CLI comparator compares baseline with specialist. See [RAG_SYSTEM.md](RAG_SYSTEM.md)
+The CLI comparator compares baseline with autonomous, or with specialist using --strategy. See [RAG_SYSTEM.md](RAG_SYSTEM.md)
 for retrieval and [FONCTIONNEMENT.md](FONCTIONNEMENT.md) for request flow.

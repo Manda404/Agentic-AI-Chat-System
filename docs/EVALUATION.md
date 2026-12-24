@@ -32,7 +32,7 @@ cd backend
 .venv/bin/python -m app.evaluation.compare_workflows --cases cases.json --owner-id <corpus-owner>
 ```
 
-This runs `baseline` (one generation) and `specialist` on the same cases, alternating their order. In the output, `specialist` is labeled `agent`. It keeps answers, statuses, latency and call counts. Conversations stay in memory, but questions and passages are sent to the configured providers.
+This runs `baseline` (one generation) and `autonomous` on the same cases, alternating their order. Add `--strategy specialist` to compare the other one. In the output, the agent strategy is labeled `agent`. It keeps answers, statuses, latency and call counts. Conversations stay in memory, but questions and passages are sent to the configured providers.
 
 `cases.json` is a list of `EvaluationCase` objects:
 

@@ -1,6 +1,6 @@
 # Project documentation
 
-These pages describe the current code: `CHAT_STRATEGY=specialist`, with separate evidence researchers and one writer.
+These pages describe the current code. The default, `CHAT_STRATEGY=autonomous`, lets one agent choose its research steps, then a writer and a verifier produce the answer.
 
 1. [Architecture](ARCHITECTURE_AGENT.md): graph, tools, budgets and compatibility modes.
 2. [Step-by-step operation](FONCTIONNEMENT.md): the life of one request.

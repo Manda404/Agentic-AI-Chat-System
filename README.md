@@ -4,7 +4,16 @@ A document and web research assistant with **separate evidence researchers and o
 Hugging Face serves generation/embeddings, MongoDB Atlas stores authorized documents,
 Tavily supplies public web excerpts, and LangGraph orchestrates bounded execution.
 
-## 1. Responsibilities
+## 1. Autonomous agent (default)
+
+With `CHAT_STRATEGY=autonomous`, one agent works in a loop: it decides the next step, runs it,
+looks at the result and continues until the evidence is sufficient. It can search documents or
+the web, read, compare, ask the user for a clarification, or stop. A writer then answers with
+citations, and a verifier can send the agent back to research. Each question uses at most
+`AUTONOMOUS_MAX_LLM_CALLS` model calls (10 by default). Its limits and privacy rules are in the
+[architecture guide](docs/ARCHITECTURE_AGENT.md).
+
+The rest of this section describes `CHAT_STRATEGY=specialist`, a fixed path with fewer calls.
 
 | Role | Implementation | Exclusive responsibility |
 |---|---|---|
@@ -46,7 +55,7 @@ by the planner. Explicit web/mixed requests use the specialist workflow even whe
 
 ## 2. Modes and budgets
 
-The default is `CHAT_STRATEGY=specialist`:
+These settings apply to `CHAT_STRATEGY=specialist`, except the last two, which are shared:
 
 | Setting | Default | Behavior |
 |---|---|---|
@@ -72,7 +81,7 @@ web-only request causes no researcher or writer LLM call.
   references) or optional LLM planning. Use explicit modes when source choice matters.
 - `general`: one direct answer without research.
 
-The frontend exposes explicit web/mixed choices in specialist mode, displays the
+The frontend exposes explicit web/mixed choices in both agent modes, displays the
 call ceiling and streams public progress. `POST /api/v1/chat/stream` emits progress,
 then result/error; disconnect cancels work. `/chat` retains its JSON interface.
 
@@ -152,7 +161,8 @@ running the services individually.
 | Backend variable | Purpose |
 |---|---|
 | `LLM_PROVIDER=huggingface` | Selected generation provider |
-| `CHAT_STRATEGY=specialist` | Separate source workers and writer; optional planner/reviewer |
+| `CHAT_STRATEGY=autonomous` | Autonomous loop; `specialist` and `baseline` are the alternatives |
+| `AUTONOMOUS_MAX_LLM_CALLS=10` | Hard cap per autonomous question, from 4 to 20 |
 | `PROVIDER_DAILY_REQUEST_LIMIT=50` | Shared daily HF request ceiling; zero blocks all |
 | `PROVIDER_BUDGET_PATH` | SQLite counter file; use persistent storage for durable limits |
 | `LLM_MAX_OUTPUT_TOKENS=768`, `MAX_HISTORY_CHARS=2000` | Output and history limits |
@@ -167,7 +177,7 @@ running the services individually.
 
 The frontend uses `NEXT_PUBLIC_BACKEND_URL`. Defaults: frontend at `http://localhost:3000`, backend at `http://localhost:8000`. Provider keys remain on the backend. Restart it after changing its `.env`.
 
-Sign in, upload a text-based PDF or compatible CSV, then ask about the document. To test web research, keep `CHAT_STRATEGY=specialist`, configure Tavily, restart and select Web only or Documents and web.
+Sign in, upload a text-based PDF or compatible CSV, then ask about the document. To test web research, keep `CHAT_STRATEGY=autonomous`, configure Tavily, restart and select Web only or Documents and web.
 
 For Render, [render.yaml](render.yaml) describes the backend. Enter secrets in Render's environment settings, including Hugging Face and Tavily keys: the local `.env` is not transferred automatically.
 
@@ -189,7 +199,7 @@ cd backend
 .venv/bin/python -m app.evaluation.compare_workflows
 ```
 
-Index diagnostics are read-only. The retrieval benchmark requires the ingested reference corpus and ready indexes; in owner mode, supply `--owner-id <corpus-owner>`. The workflow comparator retains answers, latency and counters to compare the simple baseline with the specialist workflow. Real evaluations call configured providers.
+Index diagnostics are read-only. The retrieval benchmark requires the ingested reference corpus and ready indexes; in owner mode, supply `--owner-id <corpus-owner>`. The workflow comparator retains answers, latency and counters to compare the simple baseline with the autonomous agent. Real evaluations call configured providers.
 
 **Passing tests does not prove factual accuracy.** Citation checks and LLM review do not replace independently annotated business questions. Measure real parallel-search latency and the benefit of collaboration on the target corpus.
 

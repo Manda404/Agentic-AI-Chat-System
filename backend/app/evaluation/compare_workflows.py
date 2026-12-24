@@ -1,4 +1,4 @@
-"""Compare the baseline and the specialist workflow on identical cases with real providers. Usage: python -m app.evaluation.compare_workflows --cases cases.json --owner-id user@example.com. Without --cases, run functional catalog cases; this is not a factuality score."""
+"""Compare the baseline and an agent workflow on identical cases with real providers. Usage: python -m app.evaluation.compare_workflows --cases cases.json --owner-id user@example.com. Without --cases, run functional catalog cases; this is not a factuality score."""
 import argparse
 import asyncio
 import json
@@ -48,7 +48,7 @@ async def compare_workflows(baseline, agent, cases, owner_id=None):
     return {'factuality_evaluated': False, 'summary': summary, 'runs': runs}
 
 
-async def main(cases, owner_id):
+async def main(cases, owner_id, strategy):
     search, embedding, llm = SearchService(), HuggingFaceEmbeddingService(), LLMService()
     try:
         if not search.available:
@@ -56,7 +56,7 @@ async def main(cases, owner_id):
         def build(strategy):
             return ChatWorkflow(memory_service=EvaluationMemory(), search_service=search,
                                 embedding_service=embedding, llm_service=llm, strategy=strategy)
-        return await compare_workflows(build('baseline'), build('specialist'), cases, owner_id)
+        return await compare_workflows(build('baseline'), build(strategy), cases, owner_id)
     finally:
         search.close()
         if llm.client is not None:
@@ -67,6 +67,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cases', type=Path, help='JSON array of EvaluationCase objects.')
     parser.add_argument('--owner-id', help='Owner of the evaluation corpus.')
+    parser.add_argument('--strategy', choices=['autonomous', 'specialist'], default='autonomous')
     args = parser.parse_args()
     cases = [EvaluationCase(**item) for item in json.loads(args.cases.read_text())] if args.cases else DEFAULT_EVALUATION_CASES
-    print(json.dumps(asyncio.run(main(cases, args.owner_id)), indent=2, ensure_ascii=False))
+    print(json.dumps(asyncio.run(main(cases, args.owner_id, args.strategy)), indent=2, ensure_ascii=False))

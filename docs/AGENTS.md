@@ -1,7 +1,11 @@
 # Agents and technical components
 
-Current runtime: CHAT_STRATEGY=specialist. See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md)
+Current runtime: CHAT_STRATEGY=autonomous. See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md)
 for contracts and [../README.md](../README.md) for settings.
+
+- AutonomousAgent: chooses each step of the autonomous loop; never writes the answer.
+
+Used by the specialist strategy (the writer and verifier serve both):
 
 - SourcePlanningAgent: explicit/local source routing, optional LLM planning.
 - DocumentaryResearchAgent: document evidence only, with search/read/compare tools.
@@ -10,7 +14,7 @@ for contracts and [../README.md](../README.md) for settings.
   Receives structured evidence and an explicit allowlist of numeric citations.
   Researcher and writer prompts include the current UTC date. The writer locally
   normalizes `[n2, n4]` to `[2][4]` before ordinary citation validation.
-- EvidenceVerificationAgent: optional semantic review, never rewrites the answer.
+- EvidenceVerificationAgent: semantic review, optional in specialist and always on in autonomous; never rewrites the answer.
 
 EvidenceResearchAgent shares the bounded tool-loop implementation; it is not an
 additional role. EvidencePreparation, retrieval, citation validation, redaction,

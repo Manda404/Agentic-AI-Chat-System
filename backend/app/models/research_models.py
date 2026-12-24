@@ -45,6 +45,28 @@ class SourcePlan(BaseModel):
         return self
 
 
+class AutonomousDecision(BaseModel):
+    """Next step chosen by the autonomous agent. The server still checks that it is allowed."""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    action: Literal['search_documents', 'search_web', 'read', 'compare', 'ask_user', 'write', 'stop']
+    goal: str | None = Field(default=None, max_length=500)
+    missing: list[str] | None = Field(default=None, max_length=5)
+    query: str | None = Field(default=None, max_length=500)
+    passages: list[str] | None = Field(default=None, max_length=5)
+    question: str | None = Field(default=None, max_length=300)
+
+    @model_validator(mode='after')
+    def arguments(self):
+        if self.action.startswith('search') and not self.query:
+            raise ValueError('A search requires a query.')
+        count = {'read': 1, 'compare': 2}.get(self.action)
+        if count and (not self.passages or len(self.passages) != count or len(set(self.passages)) != count):
+            raise ValueError('Wrong passage count.')
+        if self.action == 'ask_user' and not (self.question or '').endswith('?'):
+            raise ValueError('ask_user requires one question ending in ?.')
+        return self
+
+
 class ReviewDecision(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     approved: bool

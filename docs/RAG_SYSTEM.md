@@ -56,7 +56,7 @@ Local checks then require at least one citation and reject unknown labels. `[1]`
 
 ## Web search
 
-`rechercher_web` calls Tavily and needs `TAVILY_API_KEY`. It runs in `web` and `mixed` modes. In `auto` mode it runs only when the question contains words such as "web", "internet" or "online", unless `AGENT_LLM_PLANNING=true`.
+`rechercher_web` calls Tavily and needs `TAVILY_API_KEY`. It runs in `web` and `mixed` modes. In `auto` mode the autonomous agent decides. The specialist strategy uses it only when the question contains words such as "web", "internet" or "online", unless `AGENT_LLM_PLANNING=true`.
 
 Recent-news questions use Tavily's news topic with a one-week window (one day for "today", one month when requested). Questions containing a year are not restricted. Web results are never stored in MongoDB.
 
@@ -83,4 +83,4 @@ Reingesting changed files or changing chunk settings does not remove old chunks.
 - Chunks can exceed the 512-token input of `bge-small-en-v1.5`, so the vector may not represent the end of a chunk.
 - This embedding model targets English, and word matching splits accented words. French retrieval is weaker.
 - A new version of a file is added next to the old one, and a single document cannot be deleted.
-- Researchers do not see the conversation history, so a follow-up question must be understandable on its own.
+- With the specialist strategy, researchers do not see the conversation history, so a follow-up question must be understandable on its own.

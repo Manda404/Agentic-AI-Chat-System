@@ -1,6 +1,21 @@
-# Step-by-step specialist workflow
+# Step-by-step operation
 
-1. Startup builds services without an LLM probe. The default strategy is specialist.
+## Autonomous strategy (default)
+
+1. The router answers greetings, arithmetic, inventory and general questions directly.
+2. For a research question, the agent restates the goal and lists what is missing.
+3. It chooses one action: search documents, search the web, read, compare, ask the user, write or stop.
+4. The server checks the action, runs it and returns the result. Steps 3 and 4 repeat.
+5. The writer answers from the selected passages, with citations.
+6. The verifier approves, asks for a correction, or sends the agent back to research.
+7. Local citation and secret checks run before publication.
+
+Limits are described in [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md).
+Diagnostics are in evaluation.autonomous_agent, calls_by_role and collaboration.
+
+## Specialist strategy
+
+1. Startup builds services without an LLM probe. Set CHAT_STRATEGY=specialist.
 2. Uploads extract and index document fragments; embeddings may use HF. Access depends on
    the document scope: shared by default locally, per owner in production
    (see [RAG_SYSTEM.md](RAG_SYSTEM.md#who-can-see-a-document)).

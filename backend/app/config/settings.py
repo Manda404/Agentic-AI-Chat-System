@@ -33,8 +33,10 @@ class Settings(BaseModel):
     )
     
     llm_provider: Literal["ollama", "huggingface"] = os.getenv("LLM_PROVIDER", "huggingface")
-    chat_strategy: Literal["baseline", "specialist"] = os.getenv("CHAT_STRATEGY", "specialist")
+    chat_strategy: Literal["baseline", "specialist", "autonomous"] = os.getenv("CHAT_STRATEGY", "autonomous")
     agent_max_llm_calls: int = Field(default=int(os.getenv("AGENT_MAX_LLM_CALLS", "6")), ge=3, le=12)
+    # Decisions, writing and reviews of one autonomous question.
+    autonomous_max_llm_calls: int = Field(default=int(os.getenv("AUTONOMOUS_MAX_LLM_CALLS", "10")), ge=4, le=20)
     agent_llm_planning: bool = os.getenv("AGENT_LLM_PLANNING", "false").lower() == "true"
     agent_llm_verification: bool = os.getenv("AGENT_LLM_VERIFICATION", "false").lower() == "true"
     llm_max_output_tokens: int = Field(default=int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "768")), gt=0)
