@@ -1,4 +1,4 @@
-"""Asynchronous Redis access with local-memory fallback. User accounts use user:<email> without expiration; owner-scoped conversation histories expire after ttl_seconds. Generic key/value methods also support legacy runtime data. Runtime operations use redis.asyncio; only the disposable startup connectivity probe is synchronous. Fallback data is process-local, lost on restart and not replicated from Redis. Failures are logged so degraded operation remains visible."""
+"""Asynchronous Redis access with local-memory fallback. User accounts use user:<email> without expiration; owner-scoped conversation histories expire after ttl_seconds. Account reads and writes never fall back once Redis is connected. Runtime operations use redis.asyncio; only the disposable startup connectivity probe is synchronous. Fallback data is process-local, lost on restart and not replicated from Redis. Failures are logged so degraded operation remains visible."""
 
 import hashlib
 import json
@@ -165,40 +165,19 @@ class RedisMemoryService:
         return deleted
 
     async def get_value(self, key: str) -> Optional[str]:
-        """Read a scalar value, including account and legacy runtime records."""
+        """Read an account record. Redis errors propagate: an outage is not a missing account."""
         if self._client:
-            try:
-                return await self._client.get(key)
-            except Exception as exc:
-                logger.bind(key=key, reason=str(exc)).warning(
-                    "Redis read failed, falling back to in-memory store."
-                )
-                return self._kv_store.get(key)
+            return await self._client.get(key)
         return self._kv_store.get(key)
 
-    async def set_value(self, key: str, value: str, ttl: Optional[int] = None) -> None:
-        """
-        Set a key-value pair in Redis or in-memory store.
-
-        Args:
-            key: The key to store
-            value: The value to store
-            ttl: Time to live in seconds. If None, uses default ttl_seconds.
-                 If -1, stores permanently without expiration.
-        """
+    async def create_value(self, key: str, value: str) -> bool:
+        """Store a permanent record only if the key is free; return False when it already exists."""
         if self._client:
-            try:
-                if ttl == -1:
-                    await self._client.set(key, value)
-                else:
-                    expiry = ttl if ttl is not None else self.ttl_seconds
-                    await self._client.setex(key, expiry, value)
-                return
-            except Exception as exc:
-                logger.bind(key=key, reason=str(exc)).warning(
-                    "Redis write failed, falling back to in-memory store."
-                )
+            return bool(await self._client.set(key, value, nx=True))
+        if key in self._kv_store:
+            return False
         self._kv_store[key] = value
+        return True
 
     async def increment_value(self, key: str, ttl: Optional[int] = None) -> int:
         """Increment an integer used for runtime state versioning."""

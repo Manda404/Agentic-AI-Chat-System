@@ -11,7 +11,7 @@ class CriticAgent:
         failure = state.metadata.get('answer_failure')
         if failure:
             issues.append(f'Answer unavailable: {failure}.')
-        if state.route == 'rag' and not state.metadata.get('clarification_requested'):
+        if state.route == 'rag':
             if not state.selected_documents:
                 issues.append('No documentary evidence available.')
             if not state.evaluation.get('citation_validation', {}).get('passed', False):

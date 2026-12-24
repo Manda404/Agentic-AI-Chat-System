@@ -7,7 +7,9 @@ from types import SimpleNamespace
 from app.models.chat_models import ChatRequest, ChatResponse
 from app.services.chat_stream import stream_chat
 from app.services.progress import report_progress, progress_sink
-import test_documentary_team as team_helpers
+from app.config.settings import settings
+from unittest.mock import AsyncMock, patch
+import test_specialist_workflow as team_helpers
 
 
 def decode(frame):
@@ -57,10 +59,10 @@ class ChatStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('secret', ''.join(frames))
 
     async def test_real_graph_streams_stages_and_preserves_final_contract(self):
-        workflow = team_helpers.TeamTests().workflow([
-            {'approved': True, 'feedback': 'Supported.'}])
-        events = [decode(frame) async for frame in stream_chat(
-            workflow, ChatRequest(message='Combien de jours ?', mode='documents'), 'alice')]
+        workflow, _ = team_helpers.SpecialistTests().workflow()
+        with patch.object(settings, 'agent_llm_verification', True):
+            events = [decode(frame) async for frame in stream_chat(
+                workflow, ChatRequest(message='Combien de jours ?', mode='documents'), 'alice')]
         stages = [data['stage'] for kind, data in events if kind == 'progress']
         for stage in ['planning', 'research', 'evidence', 'drafting', 'verification', 'validation', 'finalizing']:
             self.assertIn(stage, stages)
@@ -72,7 +74,8 @@ class ChatStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['evaluation']['collaboration'])
 
     async def test_general_route_does_not_announce_documentary_team(self):
-        workflow = team_helpers.TeamTests().workflow([])
+        workflow, _ = team_helpers.SpecialistTests().workflow()
+        workflow.llm_service.summarize = AsyncMock(return_value='General answer')
         events = [decode(frame) async for frame in stream_chat(
             workflow, ChatRequest(message='Explain gravity', mode='general'), 'alice')]
         stages = [data['stage'] for kind, data in events if kind == 'progress']
@@ -81,13 +84,14 @@ class ChatStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('verification', stages)
 
     async def test_correction_announces_second_drafting_pass(self):
-        workflow = team_helpers.TeamTests().workflow([
-            {'approved': False, 'feedback': 'Correct the number.', 'next_step': 'revise'},
-            {'approved': True, 'feedback': 'Supported.'}])
-        from test_documentary_agent import action
-        workflow.llm_service.documentary_step.side_effect = [action('rechercher', query='q'), action('answer', text='Cinq jours [1].'), action('answer', text='Deux jours [1].')]
-        events = [decode(frame) async for frame in stream_chat(
-            workflow, ChatRequest(message='Combien ?', mode='documents'), 'alice')]
+        workflow, _ = team_helpers.SpecialistTests().workflow()
+        workflow.llm_service.generate.side_effect = [
+            '{"action":"search","query":"q"}', '{"action":"finish"}', 'Cinq jours [1].',
+            '{"approved":false,"feedback":"Correct the number.","next_step":"revise"}',
+            'Deux jours [1].', '{"approved":true,"feedback":"Supported."}']
+        with patch.object(settings, 'agent_llm_verification', True):
+            events = [decode(frame) async for frame in stream_chat(
+                workflow, ChatRequest(message='Combien ?', mode='documents'), 'alice')]
         stages = [data['stage'] for kind, data in events if kind == 'progress']
         self.assertEqual(stages.count('correction'), 1)
         self.assertEqual(stages.count('drafting'), 2)

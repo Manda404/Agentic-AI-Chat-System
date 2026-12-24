@@ -313,3 +313,61 @@ class SpecialistTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(r.critic_passed)
         tools.rechercher.assert_not_awaited()
         self.assertEqual(r.evaluation['calls_by_role']['writer_agent'], 1)
+
+    async def test_provider_failure_at_each_stage_is_actionable_and_sanitized(self):
+        import httpx
+        from openai import APIStatusError
+        for marker in ('evidence researcher', 'sole writer', 'independent verifier'):
+            for status, reason in ((402, 'llm_payment_required'), (400, 'llm_unavailable')):
+                with self.subTest(stage=marker, status=status):
+                    w, _ = self.workflow()
+                    original = w.llm_service.generate.side_effect
+                    error = APIStatusError('private provider details', body=None, response=httpx.Response(
+                        status, request=httpx.Request('POST', 'https://provider.invalid')))
+                    async def generate(prompt, **kwargs):
+                        if marker in prompt:
+                            raise error
+                        return await original(prompt, **kwargs)
+                    w.llm_service.generate.side_effect = generate
+                    with patch.object(settings, 'agent_llm_verification', True):
+                        r = await w.run(ChatRequest(message='Question', mode='documents'))
+                    self.assertEqual(r.evaluation['answer']['reason'], reason)
+                    self.assertNotIn('private provider details', r.model_dump_json())
+                    self.assertNotIn('supplied evidence describes', r.answer)
+
+    async def test_search_outage_is_sanitized_and_never_reaches_the_writer(self):
+        w, tools = self.workflow()
+        tools.rechercher.side_effect = RuntimeError('secret connection details')
+        r = await w.run(ChatRequest(message='Question', mode='documents'))
+        self.assertFalse(r.critic_passed)
+        self.assertNotIn('secret connection', r.model_dump_json())
+        self.assertNotIn('writer_agent', r.agents_used)
+
+    async def test_verifier_cannot_approve_invalid_citations_or_publish_an_invalid_review(self):
+        for answer, review in (('Two days [99].', '{"approved":true,"feedback":"OK"}'),
+                               ('Two days [1].', '{"approved":"false","feedback":"not a boolean"}')):
+            with self.subTest(review=review):
+                w, _ = self.workflow()
+                w.llm_service.generate.side_effect = ['{"action":"search","query":"q"}', '{"action":"finish"}', answer, review]
+                with patch.object(settings, 'agent_llm_verification', True):
+                    r = await w.run(ChatRequest(message='Question', mode='documents'))
+                self.assertFalse(r.critic_passed)
+                self.assertNotIn('Two days', r.answer)
+
+    async def test_comparison_runs_both_strategies_with_owner_and_call_counts(self):
+        from app.evaluation.cases import EvaluationCase
+        from app.evaluation.compare_workflows import compare_workflows
+        baseline = helpers.LangGraphWorkflowTests().build_workflow()
+        w, tools = self.workflow()
+        report = await compare_workflows(baseline, w, [EvaluationCase('case', 'Question', 'rag', expect_sources=True)], owner_id='alice')
+        self.assertFalse(report['factuality_evaluated'])
+        self.assertEqual(report['summary']['baseline']['total_llm_calls'], 1)
+        self.assertEqual(report['summary']['agent']['total_llm_calls'], 3)
+        self.assertEqual(baseline.search_service.search_calls[0][1], 'alice')
+        self.assertEqual(tools.rechercher.call_args.kwargs['owner_id'], 'alice')
+
+    def test_removed_strategies_are_rejected(self):
+        for strategy in ('agent', 'multi_agent'):
+            with self.assertRaises(ValueError):
+                ChatWorkflow(memory_service=helpers.FakeMemoryService(), search_service=helpers.FakeSearchService(),
+                             embedding_service=SimpleNamespace(), llm_service=SimpleNamespace(), strategy=strategy)

@@ -1,4 +1,4 @@
-"""Bounded chat graph with a collaborative documentary team and direct routes. Redis holds conversation history; LangGraph controls execution and correction budgets."""
+"""Bounded chat graph with specialist research, a simple baseline and direct routes. Redis holds conversation history; LangGraph controls execution and correction budgets."""
 import time
 import uuid
 from typing import Optional
@@ -6,8 +6,6 @@ from typing import Optional
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.citation_validator_agent import CitationValidatorAgent
-from app.agents.documentary_agent import DocumentaryAgent
-from app.agents.documentary_team import DocumentaryTeam
 from app.tools.documentary_tools import DocumentaryTools
 from app.agents.critic_agent import CriticAgent
 from app.agents.final_answer_agent import FinalAnswerAgent
@@ -32,11 +30,11 @@ from app.workflows.specialist_workflow import SpecialistWorkflow
 
 
 class ChatWorkflow:
-    """A bounded documentary team with two reference strategies for evaluation."""
+    """The specialist workflow, plus a one-generation baseline for evaluation."""
 
     def __init__(self, memory_service=None, search_service=None, llm_service=None, embedding_service=None, strategy=None):
         strategy = settings.chat_strategy if strategy is None else strategy
-        if strategy not in {"multi_agent", "agent", "baseline", "specialist"}:
+        if strategy not in {"baseline", "specialist"}:
             raise ValueError("Unknown documentary strategy.")
         self.strategy = strategy
         self.memory_service = memory_service or RedisMemoryService(settings.redis_url, settings.redis_ttl_seconds)
@@ -44,10 +42,7 @@ class ChatWorkflow:
         self.llm_service = llm_service or LLMService()
         self.embedding_service = embedding_service or HuggingFaceEmbeddingService()
         self.retrieval = RetrievalPipeline(self.search_service, self.embedding_service)
-        self.documentary_agent = DocumentaryAgent(self.llm_service, DocumentaryTools(self.retrieval, self.search_service))
-        self.documentary_team = DocumentaryTeam(self.documentary_agent, self.llm_service,
-                                                DocumentListTool(self.search_service, limit=40))
-        self.specialist_workflow = SpecialistWorkflow(self.llm_service, self.documentary_agent.tools)
+        self.specialist_workflow = SpecialistWorkflow(self.llm_service, DocumentaryTools(self.retrieval, self.search_service))
         self.rag_agent = RAGAgent(self.llm_service)
         self.summary_agent = SummaryAgent(self.llm_service)
         self.tool_executor = ToolExecutorAgent(CalculatorTool(), DocumentListTool(self.search_service))
@@ -75,12 +70,7 @@ class ChatWorkflow:
         return graph.compile()
 
     async def _documentary(self, state):
-        if self.strategy == 'specialist' or state.metadata.get('request_mode') in {'web', 'mixed'}:
-            await self.specialist_workflow.run(state)
-        elif self.strategy == 'multi_agent':
-            await self.documentary_team.run(state)
-        else:
-            state.record_result(await self.documentary_agent.run(state))
+        await self.specialist_workflow.run(state)
 
     def _node(self, name, handler):
         async def node(payload):
@@ -130,7 +120,7 @@ class ChatWorkflow:
 
     async def _validate(self, state):
         report_progress('validation', 'Running final answer checks…')
-        if state.route == 'rag' and not state.metadata.get('clarification_requested'):
+        if state.route == 'rag':
             state.record_result(await self.citation_validator.run(state))
         state.record_result(await self.validator.run(state))
 
@@ -154,8 +144,8 @@ class ChatWorkflow:
             state = GraphState(conversation_id=conversation_id, user_message=request.message,
                                conversation_context=context, transaction_id=conversation_id,
                                metadata={'user_id': user_id, 'request_mode': request.mode},
-                               evaluation={'architecture': {'multi_agent': 'multi_agent', 'agent': 'documentary_agent', 'baseline': 'bounded_rag', 'specialist': 'specialist'}[self.strategy],
-                                           'llm_calls': 0, 'llm_call_budget': {'multi_agent': DocumentaryTeam.MAX_LLM_CALLS, 'agent': 4, 'baseline': 1, 'specialist': settings.agent_max_llm_calls}[self.strategy]})
+                               evaluation={'architecture': {'baseline': 'bounded_rag', 'specialist': 'specialist'}[self.strategy],
+                                           'llm_calls': 0, 'llm_call_budget': {'baseline': 1, 'specialist': settings.agent_max_llm_calls}[self.strategy]})
             await self.memory_service.append_message(conversation_id, 'user', request.message, owner_id=user_id)
             state = GraphState.from_mapping(await self.graph.ainvoke(state.to_dict()))
             answer = state.final_answer or 'I cannot produce a reliable answer to this request.'

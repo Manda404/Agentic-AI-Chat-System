@@ -1,4 +1,4 @@
-"""Compare the baseline and collaborative team on identical cases with real providers. Usage: python -m app.evaluation.compare_workflows --cases cases.json --owner-id user@example.com. Without --cases, run functional catalog cases; this is not a factuality score."""
+"""Compare the baseline and the specialist workflow on identical cases with real providers. Usage: python -m app.evaluation.compare_workflows --cases cases.json --owner-id user@example.com. Without --cases, run functional catalog cases; this is not a factuality score."""
 import argparse
 import asyncio
 import json

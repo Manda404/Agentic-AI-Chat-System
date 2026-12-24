@@ -7,7 +7,7 @@ class FinalAnswerAgent:
     async def run(self, state: GraphState) -> AgentResult:
         if state.critic_passed:
             state.final_answer = state.draft_answer or ''
-            status = 'clarification_requested' if state.metadata.get('clarification_requested') else 'answered'
+            status = 'answered'
         else:
             reason = state.metadata.get('answer_failure')
             if reason == 'citations_missing':
@@ -42,8 +42,6 @@ class FinalAnswerAgent:
                 state.final_answer = 'The model provider requires credits or a billing update before it can answer. Update the provider account or configure another model provider.'
             elif reason == 'llm_credits_exhausted':
                 state.final_answer = 'The model provider reports that your monthly credits are exhausted. Add credits to the provider account or configure another provider to resume answers. Your indexed documents are still available.'
-            elif reason == 'agent_stage_failed':
-                state.final_answer = 'An internal error interrupted the research. Please try again.'
             elif state.route in {'calculation', 'document_list'}:
                 state.final_answer = state.draft_answer or 'This tool is temporarily unavailable.'
             else:

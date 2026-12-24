@@ -1,8 +1,8 @@
 """Independent semantic review; never writes or researches on behalf of the writer."""
 import json
 
-from app.agents.documentary_team import ReviewDecision
 from app.models.chat_models import AgentResult
+from app.models.research_models import ReviewDecision
 from app.tools.evidence_check_tool import EvidenceCheckTool
 
 

@@ -33,7 +33,7 @@ class Settings(BaseModel):
     )
     
     llm_provider: Literal["ollama", "huggingface"] = os.getenv("LLM_PROVIDER", "huggingface")
-    chat_strategy: Literal["baseline", "agent", "multi_agent", "specialist"] = os.getenv("CHAT_STRATEGY", "specialist")
+    chat_strategy: Literal["baseline", "specialist"] = os.getenv("CHAT_STRATEGY", "specialist")
     agent_max_llm_calls: int = Field(default=int(os.getenv("AGENT_MAX_LLM_CALLS", "6")), ge=3, le=12)
     agent_llm_planning: bool = os.getenv("AGENT_LLM_PLANNING", "false").lower() == "true"
     agent_llm_verification: bool = os.getenv("AGENT_LLM_VERIFICATION", "false").lower() == "true"
@@ -80,11 +80,6 @@ class Settings(BaseModel):
     max_batch_files: int = int(os.getenv("MAX_BATCH_FILES", "20"))
     max_ingest_documents: int = int(os.getenv("MAX_INGEST_DOCUMENTS", "500"))
     max_ingested_snippet_chars: int = int(os.getenv("MAX_INGESTED_SNIPPET_CHARS", "5000"))
-    admin_emails: List[str] = [
-        item.strip().lower()
-        for item in os.getenv("ADMIN_EMAILS", "").split(",")
-        if item.strip()
-    ]
     reset_requires_admin: bool = os.getenv(
         "RESET_REQUIRES_ADMIN",
         "false" if IS_LOCAL_ENV else "true",

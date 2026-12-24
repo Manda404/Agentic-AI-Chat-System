@@ -15,15 +15,14 @@ for contracts and [../README.md](../README.md) for settings.
 EvidenceResearchAgent shares the bounded tool-loop implementation; it is not an
 additional role. EvidencePreparation, retrieval, citation validation, redaction,
 routing and budgeting are technical components rather than autonomous agents.
-Legacy DocumentaryAgent and DocumentaryTeam serve only the old agent/multi_agent
-comparison modes. Baseline is the one-generation reference.
+RAGAgent serves only the baseline strategy, the one-generation reference.
 
 Researchers use ResearchDecision: search/read/compare/finish with discovered IDs.
 An invalid decision stops the worker: previously collected authorized evidence is
 handed to the writer, with a recovery diagnostic and no model retry. Without
 evidence it abstains. Tool permission failures still abort; rejected actions and
 their generated text are never executed or used as evidence.
-They cannot return an answer. Every generation goes through AgentBudget, with
+They cannot return an answer. Every specialist generation goes through AgentBudget, with
 six calls per request by default, including optional stages. Each source worker
 gets at most two decisions; the writer and optional reviewer have reserved calls.
 Default optional LLM planning/review are off to protect free-tier credits.

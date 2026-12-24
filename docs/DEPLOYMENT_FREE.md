@@ -32,15 +32,21 @@ REDIS_URL=...
 AUTH_SECRET_KEY=...
 ```
 
-Set `TAVILY_API_KEY` to enable web search. Local `.env` values are not automatically copied to Render. Generate an authentication secret with:
+Set `TAVILY_API_KEY` to enable web search. `APP_ENV=production` makes documents private to their owner by default. Local `.env` values are not automatically copied to Render. Outside development the backend refuses to start with a secret shorter than 32 characters. Generate one with:
 
 ```sh
 openssl rand -hex 32
 ```
 
+Data reset and batch ingestion require an admin account. Register it, then grant the role from `backend/` with `REDIS_URL` pointing to the target Redis:
+
+```sh
+.venv/bin/python -m app.grant_admin you@example.com
+```
+
 After deployment, check `https://your-backend.onrender.com/health`.
 
-Account for free-service cold starts and ephemeral storage. A sleeping service may take time to start; files uploaded under `backend/data` are not a durable object store. Confirm current plan behavior in Render before relying on it.
+Account for free-service cold starts and ephemeral storage. A sleeping service may take time to start; uploaded files are deleted once indexed, so keep the originals. Confirm current plan behavior in Render before relying on it.
 
 ## 2. Frontend on Vercel
 
@@ -65,7 +71,7 @@ Set the managed Redis URL on Render:
 REDIS_URL=redis://default:password@host.redis.io:port
 ```
 
-Use `rediss://` when the provider enables TLS/SSL. Local-memory fallback is not durable cloud storage: accounts can disappear after restart, conversations are not shared across instances and temporary values are lost.
+Use `rediss://` when the provider enables TLS/SSL. If Redis is unreachable when the backend starts, accounts and conversations stay in memory and are lost at the next restart: check that `/health` reports `redis_connected: true`. If Redis fails later, account requests return 503.
 
 ## 5. Deployment order
 

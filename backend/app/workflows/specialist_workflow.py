@@ -5,6 +5,7 @@ from typing import TypedDict
 
 from langgraph.graph import START, END, StateGraph
 
+from app.agents.context_compression_agent import ContextCompressionAgent
 from app.agents.documentary_research_agent import DocumentaryResearchAgent
 from app.agents.web_research_agent import WebResearchAgent
 from app.agents.writer_agent import WriterAgent
@@ -30,6 +31,7 @@ class SpecialistState(TypedDict):
 class SpecialistWorkflow:
     def __init__(self, llm, tools):
         self.llm, self.tools = llm, tools
+        self.excerpts = ContextCompressionAgent(None)
         self.planner = SourcePlanningAgent()
         self.documentary = DocumentaryResearchAgent(tools)
         self.web = WebResearchAgent(tools)
@@ -87,10 +89,12 @@ class SpecialistWorkflow:
         docs = EvidencePreparation().run(state, merged)[:settings.max_rag_documents]
         payload, retained = [], []
         per_doc = max(0, settings.max_rag_context_chars // max(1, len(docs)) - 350)
+        # A full passage from read/compare is reduced around the question and the queries that found it.
+        terms = self.excerpts._terms(' '.join([state.user_message, *state.metadata.get('evidence_queries', [])]))
         for doc in docs:
             item = {'label': len(payload) + 1, 'kind': 'web' if doc.document_id.startswith('web:') else 'document',
                     'id': doc.document_id, 'title': doc.title[:100], 'source': (doc.file_name or doc.source)[:200],
-                    'text': doc.snippet[:per_doc]}
+                    'text': self.excerpts._select_evidence(doc.snippet, terms, per_doc)}
             if not item['text'].strip() or len(json.dumps(payload + [item], ensure_ascii=False)) > settings.max_rag_context_chars:
                 continue
             payload.append(item)

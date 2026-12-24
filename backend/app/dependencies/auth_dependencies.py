@@ -3,6 +3,7 @@
 from fastapi import Header, HTTPException
 
 from fastapi import Depends
+from redis.exceptions import RedisError
 
 from app.dependencies.services import get_auth_service
 from app.logger import logger
@@ -36,7 +37,7 @@ async def get_current_user(
             raise HTTPException(status_code=401, detail="User not found.")
         logger.bind(user_id=email).debug("Authenticated request accepted.")
         return user
-    except HTTPException:
+    except (HTTPException, RedisError):
         raise
     except Exception as exc:
         logger.bind(reason=str(exc)).warning("Rejected request: invalid or expired token.")

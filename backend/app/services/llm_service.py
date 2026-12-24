@@ -10,7 +10,7 @@ from app.prompts import LLMPrompts
 from app.config.settings import settings
 from app.services.provider_budget import ProviderBudgetError, reserve_provider_call
 from app.logger import logger
-from app.models.chat_models import CorrectiveRAGReview, CriticReview, PlannerDecision, SafetyReview
+from app.models.chat_models import SafetyReview
 from pydantic import BaseModel, ValidationError
 
 if settings.langfuse_enabled:
@@ -227,75 +227,6 @@ class LLMService:
             max_tokens=1024,
             temperature=0.2,
         )
-
-    async def documentary_step(self, question, history, passages, observations, budget):
-        """Generate one action or answer per call and validate it before execution."""
-        from app.models.documentary_models import DocumentaryAction
-        from app.prompts.documentary_prompt import documentary_prompt
-
-        raw = await self.generate(
-            prompt=documentary_prompt(question, history, passages, observations, budget),
-            capability=ModelCapability.QUESTION_ANSWERING,
-            max_tokens=1800,
-            temperature=0.0,
-        )
-        return DocumentaryAction.model_validate_json(raw)
-
-    async def plan(
-        self,
-        user_message: str,
-        conversation_history: str = "",
-    ) -> PlannerDecision:
-        """Generate a validated JSON plan for the experimental workflow."""
-        prompt = LLMPrompts.planner(
-            user_message=user_message,
-            conversation_history=conversation_history,
-        )
-        raw = await self.generate(
-            prompt=prompt,
-            capability=ModelCapability.REASONING,
-            max_tokens=700,
-            temperature=0.0,
-        )
-        return self._parse_json_model(raw, PlannerDecision)
-
-    async def critic_review(
-        self,
-        user_message: str,
-        draft_answer: str,
-        sources: str = "",
-    ) -> CriticReview:
-        """Assess a candidate answer using a validated JSON schema."""
-        prompt = LLMPrompts.critic_review(
-            user_message=user_message,
-            draft_answer=draft_answer,
-            sources=sources,
-        )
-        raw = await self.generate(
-            prompt=prompt,
-            capability=ModelCapability.REASONING,
-            max_tokens=700,
-            temperature=0.0,
-        )
-        return self._parse_json_model(raw, CriticReview)
-
-    async def corrective_rag_review(
-        self,
-        user_message: str,
-        documents: str,
-    ) -> CorrectiveRAGReview:
-        """Assess retrieved documents and propose a query correction when needed."""
-        prompt = LLMPrompts.corrective_rag_review(
-            user_message=user_message,
-            documents=documents,
-        )
-        raw = await self.generate(
-            prompt=prompt,
-            capability=ModelCapability.REASONING,
-            max_tokens=900,
-            temperature=0.0,
-        )
-        return self._parse_json_model(raw, CorrectiveRAGReview)
 
     async def safety_review(self, answer: str) -> SafetyReview:
         """Review an answer using the JSON safety contract."""

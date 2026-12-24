@@ -1,26 +1,17 @@
 # Evaluating the project
 
-The current Hugging Face workflow uses planning, research, synthesis and verification, followed by local checks. One correction is allowed, with a global budget of thirteen LLM calls and 90 seconds by default. See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md).
+Keep three questions separate: does the code behave correctly, does retrieval find the right evidence, and are the answers true? Only the first is covered today by automated tests.
 
-Keep three questions separate: does the code behave correctly, does retrieval find the right evidence, and are the answers factually correct?
-
-## 1. Provider-free contract tests
+## 1. Tests without providers
 
 ```sh
-make test
-```
-
-The suite checks ingestion, isolation, indexing, arithmetic, source selection, citations and LangGraph behavior. MongoDB, Redis and LLM doubles verify the one-generation baseline, collaborative budgets, permissions, timeout, structured JSON, clarification, no-LLM routes, history, failures, provider selection and abstention. These tests do not measure real model quality.
-
-For a local run without remote observability:
-
-```sh
-cd backend
 APP_ENV=test LANGFUSE_ENABLED=false LANGFUSE_TRACING_ENABLED=false LOG_TO_FILE=false \
-HUGGINGFACE_API_KEY='' TAVILY_API_KEY='' MONGODB_URI='' .venv/bin/python -m unittest discover -s tests
+HUGGINGFACE_API_KEY='' TAVILY_API_KEY='' MONGODB_URI='' make test
 ```
 
-## 2. Real diagnostics and retrieval
+MongoDB, Redis, Tavily and the model are replaced by doubles. The suite covers accounts and uploads, ingestion, owner isolation, parallel retrieval, excerpt selection, source routing, permissions, call budgets, citations, abstention, timeouts and provider failures. It does not measure answer quality.
+
+## 2. Indexes and retrieval
 
 ```sh
 cd backend
@@ -28,39 +19,38 @@ cd backend
 .venv/bin/python -m app.evaluation.retrieval_benchmark --verbose --k 5
 ```
 
-Read-only diagnostics check index existence/readiness, declared dimensions, prefilter fields, vectorized document counts and embedding-model provenance.
+`index_health` is read-only. It checks index status, dimensions, filter fields and embedding provenance.
 
-The full benchmark uses Atlas and Hugging Face. Ingest the reference CSV and wait for ready indexes first. In owner mode, specify `--owner-id <corpus-owner>`. It reports Precision@k, Recall@k, MRR and NDCG@k for text retrieval, hybrid fusion and reranking, using the same parallel retrieval path as chat. Required provider failures abort the benchmark rather than producing misleading scores.
+The benchmark uses Atlas and Hugging Face. Ingest the sample CSV first and wait for the indexes. In owner mode, add `--owner-id <corpus-owner>`. It reports Precision@k, Recall@k, MRR and NDCG@k for text search, fusion and reranking. A provider failure stops it instead of producing misleading scores.
 
-Duplicate results keep their rank positions but earn no repeated relevance credit. Precision@k always divides by k. The ten catalog cases use titles as labels; a real fragment corpus needs annotated document/page/passage identities. These retrieval metrics do not evaluate compression or generation.
+Its ten questions are easy, in English and labeled by title. They say little about real PDFs, French questions, excerpt selection or generated answers.
 
-## 3. Answers and abstention
-
-`WorkflowEvaluator` receives a `ChatWorkflow`. Each `EvaluationCase` specifies route, mode (`auto/documents/general`), source expectations and `expected_status` (`answered`, `clarification_requested`, `abstained`). A no-answer case should reward correct abstention rather than artificially requiring `critic_passed=true`.
-
-Results retain the answer for independent reading. Automated checks cover route, nonempty output, expected status, citations, local checks and successful generation. Nonempty text is not proof of correctness.
-
-The current path reports `critic_score=null` and `factuality_evaluated=false`. The online verifier's judgment is not an independent factuality measurement. Historical planning, CRAG and LLM-critic components in `evaluation/experimental/` likewise do not establish validated quality scores by themselves.
-
-## Comparison protocol
-
-Build a versioned set of representative questions, answers, expected pages/citations, missing-evidence cases and access-control cases. Keep a held-out set separate from tuning. Include multilingual cases when the corpus requires them, even though the project interface and default response instructions are English.
-
-Measure independently annotated answer correctness, citation support, correct and excessive abstention, Recall@k, ranking quality, p50/p95 latency, provider calls and cost. Break down results for PDFs, tables, paraphrases and conversational questions.
+## 3. Comparing the agents with the simple RAG
 
 ```sh
 cd backend
 .venv/bin/python -m app.evaluation.compare_workflows --cases cases.json --owner-id <corpus-owner>
 ```
 
-The JSON file contains `EvaluationCase` objects. Without `--cases`, functional catalog cases are used. The comparator alternates strategy order and retains answers, statuses, latency and counters. History stays in memory without writing Redis conversations. Real runs use Atlas and configured providers and may send questions/passages to generation or embedding services.
+This runs `baseline` (one generation) and `specialist` on the same cases, alternating their order. In the output, `specialist` is labeled `agent`. It keeps answers, statuses, latency and call counts. Conversations stay in memory, but questions and passages are sent to the configured providers.
 
-`contracts_passed` measures software contracts, not factual accuracy. LLM/tool counters are not monetary cost. Independently annotate results before claiming business gains. Introduce one change at a time: reranking, retrieval parameters or budgets. Earlier audit numbers do not validate the current architecture's semantic quality.
+`cases.json` is a list of `EvaluationCase` objects:
 
-## Collaboration and web tests
+```json
+[{"name": "contract_penalty", "message": "What is the late delivery penalty?",
+  "expected_route": "rag", "mode": "documents", "expect_sources": true, "expected_status": "answered"}]
+```
 
-The four-node team subgraph has conditional returns to research or synthesis. Tests cover plan handoffs, missing-evidence requests, writing corrections, the single-correction limit, the thirteen-call ceiling and concurrent isolation. The frontend reads exchanges from `evaluation.collaboration`.
+Use `"expected_status": "abstained"` when the documents do not contain the answer. Without `--cases`, six functional examples are used.
 
-Tavily uses `rechercher_web` in automatic mode with `TAVILY_API_KEY`, sharing the search budget with documents. Tests cover missing credentials, provider failures, shared budgets, source propagation and blocking in documents-only mode.
+`contracts_passed` checks the route, status and citations. It is not a correctness score: responses report `factuality_evaluated=false`, and the optional verifier is not an independent judge.
 
-Parallel retrieval tests verify that both branches start before either completes, preserve equivalent RRF rankings, retain the available branch on failure, cancel both asynchronous waits and isolate users. Measure real Atlas latency separately; simulated timings are not production performance results.
+## What is still missing
+
+Whether the agents answer better than the simple RAG has not been measured. The next step is a versioned set of about 30 questions on real documents, in French and English, with:
+
+- the expected answer, document and page;
+- questions whose answer is absent;
+- tables, paraphrases and access-control cases.
+
+Annotate answers independently of the system. Compare correctness, citation support, wrong and excessive abstention, Recall@k, latency and provider calls. Keep some questions out of tuning, and change one thing at a time.

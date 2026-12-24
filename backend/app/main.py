@@ -8,14 +8,16 @@ from app.logger import configure_logger, logger
 configure_logger()
 
 if settings.app_env.lower() not in {"development", "local", "test"} and (
-    not settings.auth_secret_key or settings.auth_secret_key == "change-me-in-real-projects"
+    len(settings.auth_secret_key) < 32 or settings.auth_secret_key.startswith("change-me")
 ):
-    raise RuntimeError("AUTH_SECRET_KEY must be set to a strong non-default value outside development.")
+    raise RuntimeError("AUTH_SECRET_KEY must be a random value of at least 32 characters outside development (openssl rand -hex 32).")
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 from app.middleware import (
     LoggingMiddleware,
     RateLimitMiddleware,
@@ -44,6 +46,13 @@ app = FastAPI(
     description="Agentic RAG Platform backend with auth, Redis memory, MongoDB Atlas hybrid search (full-text + vector), LangGraph orchestration, and RAG-oriented agents.",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(RedisError)
+async def account_storage_unavailable(_: Request, exc: RedisError) -> JSONResponse:
+    logger.bind(error_type=type(exc).__name__).error("Account storage unavailable.")
+    return JSONResponse(status_code=503, content={"detail": "Account storage is temporarily unavailable. Please try again."})
+
 
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RateLimitMiddleware, requests_per_minute=settings.rate_limit_requests_per_minute)

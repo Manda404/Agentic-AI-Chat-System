@@ -41,8 +41,8 @@ Researchers run sequentially in mixed requests to share one hard budget. They ne
 receive each other's excerpts. The writer receives a bounded, interleaved evidence
 context with stable numeric labels, source types and missing-source indicators.
 A web-only request never searches MongoDB. Documents-only mode cannot be overridden
-by the planner. Explicit web/mixed requests also use the specialist workflow if
-sent to an older configured strategy, rather than silently searching only documents.
+by the planner. Explicit web/mixed requests use the specialist workflow even when
+`CHAT_STRATEGY=baseline`, rather than silently searching only documents.
 
 ## 2. Modes and budgets
 
@@ -76,9 +76,8 @@ The frontend exposes explicit web/mixed choices in specialist mode, displays the
 call ceiling and streams public progress. `POST /api/v1/chat/stream` emits progress,
 then result/error; disconnect cancels work. `/chat` retains its JSON interface.
 
-`baseline` remains the one-generation document comparison workflow. `agent` and
-`multi_agent` are **legacy comparison strategies** with the old combined researcher/writer;
-they are not the new specialist pipeline. Do not enable them to test role separation.
+`baseline` remains the one-generation document comparison workflow.
+The older `agent` and `multi_agent` strategies were removed; the backend refuses to start with them.
 
 ## 3. Tools and evidence
 
@@ -163,7 +162,7 @@ running the services individually.
 | `MONGODB_URI` | MongoDB Atlas connection |
 | `REDIS_URL` | Redis connection |
 | `AUTH_SECRET_KEY` | Environment-specific authentication secret |
-| `TAVILY_API_KEY` | Enables web search in automatic mode |
+| `TAVILY_API_KEY` | Enables web search (`web` and `mixed` modes, or explicit web wording in `auto`) |
 | `DOCUMENTARY_AGENT_TIMEOUT_SECONDS` | Global team timeout, 90 seconds by default |
 
 The frontend uses `NEXT_PUBLIC_BACKEND_URL`. Defaults: frontend at `http://localhost:3000`, backend at `http://localhost:8000`. Provider keys remain on the backend. Restart it after changing its `.env`.
@@ -190,7 +189,7 @@ cd backend
 .venv/bin/python -m app.evaluation.compare_workflows
 ```
 
-Index diagnostics are read-only. The retrieval benchmark requires the ingested reference corpus and ready indexes; in owner mode, supply `--owner-id <corpus-owner>`. The workflow comparator retains answers, latency and counters to compare the simple baseline with the collaborative team. Real evaluations call configured providers.
+Index diagnostics are read-only. The retrieval benchmark requires the ingested reference corpus and ready indexes; in owner mode, supply `--owner-id <corpus-owner>`. The workflow comparator retains answers, latency and counters to compare the simple baseline with the specialist workflow. Real evaluations call configured providers.
 
 **Passing tests does not prove factual accuracy.** Citation checks and LLM review do not replace independently annotated business questions. Measure real parallel-search latency and the benefit of collaboration on the target corpus.
 
@@ -205,7 +204,6 @@ Project-authored interface text, diagnostics, documentation and default response
 - [Step-by-step operation](docs/FONCTIONNEMENT.md)
 - [RAG, parallel search, ingestion and indexes](docs/RAG_SYSTEM.md)
 - [Evaluation and metric limitations](docs/EVALUATION.md)
-- [Simple reference workflow](docs/ARCHITECTURE_SIMPLIFIEE.md)
-- [Initial project audit](docs/AUDIT_2026-09-10.md)
+- [Deployment](docs/DEPLOYMENT_FREE.md)
 
 Project created by Manda Surel.

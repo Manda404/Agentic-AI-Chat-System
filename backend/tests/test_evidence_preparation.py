@@ -4,8 +4,7 @@ import unittest
 from app.services.evidence_preparation import EvidencePreparation
 from app.state import GraphState
 from app.models.chat_models import ChatRequest
-import test_documentary_agent as helpers
-import test_langgraph_workflow as baseline_helpers
+import test_langgraph_workflow as helpers
 
 
 class EvidencePreparationTests(unittest.IsolatedAsyncioTestCase):
@@ -31,18 +30,8 @@ class EvidencePreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.evaluation['evidence_audit']['warnings'][0]['reason'], 'web_origin_unverified')
         self.assertFalse(state.evaluation['evidence_audit']['factuality_evaluated'])
 
-    async def test_preparation_is_internal_without_extra_generation_in_agent_mode(self):
-        w = helpers.DocumentaryAgentTests().workflow([helpers.action('rechercher', query='jours'),
-                                                     helpers.action('answer', text='Deux jours [1].')])
-        result = await w.run(ChatRequest(message='Jours ?', mode='documents'))
-        self.assertEqual(w.llm_service.documentary_step.await_count, 2)
-        self.assertFalse({'evidence_audit_agent', 'answer_coverage_agent'} & set(result.agents_used))
-        self.assertIn('evidence_audit', result.evaluation)
-        self.assertEqual(result.evaluation['evidence_audit']['llm_calls'], 0)
-        self.assertNotIn('answer_coverage', result.evaluation)
-
     async def test_preparation_is_internal_without_extra_generation_in_baseline(self):
-        w = baseline_helpers.LangGraphWorkflowTests().build_workflow()
+        w = helpers.LangGraphWorkflowTests().build_workflow()
         result = await w.run(ChatRequest(message='LangGraph ?', mode='documents'))
         self.assertTrue(result.critic_passed)
         self.assertFalse({'evidence_audit_agent', 'answer_coverage_agent'} & set(result.agents_used))

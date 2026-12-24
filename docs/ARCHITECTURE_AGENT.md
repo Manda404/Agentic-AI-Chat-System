@@ -15,7 +15,8 @@ LangGraph conditionally executes only selected source workers. Mixed research is
 sequential; the web prompt includes its public query and its own excerpts, never
 private document evidence or conversation history. Explicit documents mode blocks
 web regardless of question instructions. Writer receives both evidence bundles,
-interleaved under one character cap; citations map to precisely retained snippets.
+interleaved under one character cap. Each source is reduced around the question and the
+researchers' search queries; citations map to precisely retained snippets.
 Writer input contains structured evidence and allowed citation labels. Local validation
 accepts individual `[1]` and grouped `[1, 2]` references, checking every label.
 Rejection reasons are exposed in diagnostics and the final response without another LLM call.
@@ -78,9 +79,8 @@ timeout, concurrency and provider failures. Provider tests use doubles.
 
 ## Compatibility
 
-baseline remains a simple one-generation comparison. agent and multi_agent keep
-the older combined researcher/writer workflow for regression comparisons. Their
-classes DocumentaryAgent/DocumentaryTeam are not used for specialist requests.
-Explicit web/mixed modes route through specialist even with those older settings.
-The CLI comparator now compares baseline with specialist. See [RAG_SYSTEM.md](RAG_SYSTEM.md)
+baseline remains a simple comparison: retrieval, one generation, then local checks.
+Explicit web/mixed modes route through specialist even with CHAT_STRATEGY=baseline.
+The older agent and multi_agent strategies were removed; the backend refuses to start with them.
+The CLI comparator compares baseline with specialist. See [RAG_SYSTEM.md](RAG_SYSTEM.md)
 for retrieval and [FONCTIONNEMENT.md](FONCTIONNEMENT.md) for request flow.

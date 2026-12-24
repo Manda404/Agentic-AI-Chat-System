@@ -92,7 +92,7 @@ type HealthResponse = {
   app: string;
   environment: string;
   llm_provider: string;
-  chat_strategy?: "baseline" | "agent" | "multi_agent" | "specialist";
+  chat_strategy?: "baseline" | "specialist";
   agent_max_llm_calls?: number;
   llm_status?: "online" | "offline" | "unverified" | "checking";
   llm_checked_at?: string | null;
@@ -149,11 +149,7 @@ export default function Home() {
     },
   ]);
   const [lastResponse, setLastResponse] = useState<ChatResponse | null>(null);
-  const agentBudget = lastResponse?.evaluation?.documentary_agent as {
-    llm_calls?: number; tool_calls?: number; searches?: number; elapsed_ms?: number;
-  } | undefined;
-  const teamBudget = lastResponse?.evaluation?.documentary_team as { llm_calls?: number; llm_call_budget?: number; corrections?: number; searches?: number; tool_calls?: number } | undefined;
-  const collaboration = (lastResponse?.evaluation?.collaboration ?? []) as Array<{ from: string; to: string; message: string; questions?: string[]; sources?: Array<{ id: string; title: string; source: string }>; correction?: number }>;
+  const collaboration = (lastResponse?.evaluation?.collaboration ?? []) as Array<{ from: string; to: string; message: string }>;
   const answerStatus = (lastResponse?.evaluation?.answer as { status?: string } | undefined)?.status ?? "--";
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent[]>([]);
@@ -699,7 +695,6 @@ export default function Home() {
         file_name: string;
         file_type: string;
         documents_processed: number;
-        stored_path: string;
         embedded_count?: number;
         warnings?: string[];
       };
@@ -1535,7 +1530,7 @@ export default function Home() {
                   Answer using{" "}
                   <select aria-label="Answer source" value={answerMode} disabled={loading}
                     onChange={(event) => setAnswerMode(event.target.value as "auto" | "documents" | "general" | "web" | "mixed")}>
-                    <option value="auto">{health?.chat_strategy && health.chat_strategy !== "baseline" ? "Automatic — documents and web" : "Automatic — documents"}</option>
+                    <option value="auto">{health?.chat_strategy === "specialist" ? "Automatic — documents and web" : "Automatic — documents"}</option>
                     <option value="documents">Documents only</option>
                     {health?.chat_strategy === "specialist" && <option value="web">Web only — public sources</option>}
                     {health?.chat_strategy === "specialist" && <option value="mixed">Documents and web — compare sources</option>}
@@ -1700,11 +1695,6 @@ export default function Home() {
                     value={`LLM calls: ${String(lastResponse.evaluation.llm_calls ?? 0)} / ${String(lastResponse.evaluation.llm_call_budget ?? 1)} maximum per question`}
                     style={terminalLineStyle}
                   /> : null}
-                  {agentBudget ? <TerminalLine
-                    label={<Clock size={11} />}
-                    value={`Research: ${agentBudget.searches ?? 0}/2 searches, ${agentBudget.tool_calls ?? 0}/3 tools, ${agentBudget.llm_calls ?? 0}/4 LLM calls, ${agentBudget.elapsed_ms ?? 0} ms${teamBudget ? ` | Team: ${teamBudget.llm_calls ?? 0}/${teamBudget.llm_call_budget ?? 11} LLM calls` : ""}`}
-                    style={terminalLineStyle}
-                  /> : null}
                   <TerminalLine
                     label={<Link2 size={11} />}
                     value={lastResponse?.trace_id ?? conversationId ?? "new"}
@@ -1715,17 +1705,13 @@ export default function Home() {
                 {collaboration.length > 0 ? (
                   <section style={styles.terminalBlock} aria-label="Agent collaboration">
                     <div style={styles.terminalBlockTitle}>Agent collaboration — latest exchange</div>
-                    <p style={styles.smallMono}>{lastResponse?.evaluation?.architecture === "specialist" ? "Selected researchers → evidence → writer → optional review." : "Plan → research and write → verify. At most one correction."}</p>
+                    <p style={styles.smallMono}>Selected researchers → evidence → writer → optional review.</p>
                     <p style={styles.smallMono}>{String(lastResponse?.evaluation?.llm_calls ?? 0)}/{String(lastResponse?.evaluation?.llm_call_budget ?? 0)} LLM calls</p>
                     <ol style={{ paddingLeft: 20 }}>
                       {collaboration.map((event, index) => (
                         <li key={index} style={styles.agentOutputCard}>
-                          <strong>{event.from} → {event.to}{event.correction ? " · Correction requested" : ""}</strong>
+                          <strong>{event.from} → {event.to}</strong>
                           <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{event.message}</p>
-                          {event.questions?.length ? <ul>{event.questions.map((question, i) => <li key={i}>{question}</li>)}</ul> : null}
-                          {event.sources?.length ? <details><summary>{event.sources.length} shared source(s)</summary>
-                            <ul>{event.sources.map((source, i) => <li key={i} style={{ overflowWrap: "anywhere" }}>{source.title} — {source.source}</li>)}</ul>
-                          </details> : null}
                         </li>
                       ))}
                     </ol>

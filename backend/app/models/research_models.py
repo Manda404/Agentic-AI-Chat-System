@@ -43,3 +43,16 @@ class SourcePlan(BaseModel):
         if self.sources in {'web', 'both'} and not self.web_query.strip():
             raise ValueError('Public query required.')
         return self
+
+
+class ReviewDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    approved: bool
+    feedback: str = Field(min_length=1, max_length=1200)
+    next_step: Literal['reject', 'research', 'revise'] = 'reject'
+
+    @model_validator(mode='after')
+    def valid_route(self):
+        if self.approved and self.next_step != 'reject':
+            raise ValueError('An approved answer cannot request correction')
+        return self

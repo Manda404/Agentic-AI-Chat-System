@@ -22,7 +22,6 @@ class FileIngestResponse(EmbeddingSummary):
     file_name: str
     file_type: str
     documents_processed: int
-    stored_path: str
 
 class BatchIngestResponse(BaseModel):
     """Response from POST /ingest/batch with per-file success or failure."""
