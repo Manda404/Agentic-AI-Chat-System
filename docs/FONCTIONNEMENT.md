@@ -25,6 +25,16 @@ Diagnostics are in evaluation.autonomous_agent, calls_by_role and collaboration.
 
 Diagnostics are in evaluation.team, answer_review, calls_by_role and collaboration.
 
+## Observability page
+
+Open `/observability` from the chat header. It shows the path of each question through the agents,
+durations, tokens by agent, answer checks and the latest results over 1, 7 or 30 days.
+
+- **Access:** administrators only, except with `APP_ENV` set to development, local or test. Grant the role with `python -m app.grant_admin`.
+- **Stored data:** timings, token counts, source mode and outcomes. Never questions, answers, document names or users.
+- **Storage:** `traces.sqlite3`, next to the daily call counter, kept for 30 days. Without a persistent disk it is lost on redeploy.
+- **Not measured:** token usage when the provider does not report it, embeddings, and answer relevance.
+
 ## Specialist strategy
 
 1. Startup builds services without an LLM probe. Set CHAT_STRATEGY=specialist.

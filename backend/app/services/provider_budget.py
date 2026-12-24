@@ -35,6 +35,16 @@ def _reserve(path: str, limit: int, day: str) -> None:
         raise ProviderBudgetError("provider_budget_unavailable") from exc
 
 
+def calls_today() -> int:
+    """Remote attempts already counted for the current UTC day."""
+    try:
+        with closing(sqlite3.connect(f"file:{settings.provider_budget_path}?mode=ro", uri=True, timeout=5)) as db:
+            row = db.execute("SELECT calls FROM daily_usage WHERE day = ?", (datetime.now(timezone.utc).date().isoformat(),)).fetchone()
+    except sqlite3.Error:
+        return 0  # No call has created the counter yet.
+    return row[0] if row else 0
+
+
 async def reserve_provider_call() -> None:
     await asyncio.to_thread(_reserve, settings.provider_budget_path,
                             settings.provider_daily_request_limit,

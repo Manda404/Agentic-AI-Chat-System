@@ -169,6 +169,7 @@ running the services individually.
 | `LLM_PROVIDER=huggingface` | Selected generation provider |
 | `CHAT_STRATEGY=autonomous` | Autonomous loop; `team`, `specialist` and `baseline` are the alternatives |
 | `AUTONOMOUS_MAX_LLM_CALLS=10` | Hard cap per autonomous question, from 4 to 20 |
+| `PROVIDER_BUDGET_PATH` folder | Also holds `traces.sqlite3`, the data of the `/observability` page |
 | `TEAM_MAX_LLM_CALLS=14` | Hard cap per team question, from 8 to 24 |
 | `PROVIDER_DAILY_REQUEST_LIMIT=50` | Shared daily HF request ceiling; zero blocks all |
 | `PROVIDER_BUDGET_PATH` | SQLite counter file; use persistent storage for durable limits |

@@ -2,6 +2,7 @@
 
 import json
 import asyncio
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Type, TypeVar
 from enum import Enum
@@ -9,6 +10,7 @@ from openai import AsyncOpenAI
 from app.prompts import LLMPrompts
 from app.config.settings import settings
 from app.services.provider_budget import ProviderBudgetError, reserve_provider_call
+from app.services.trace_store import record_model_call
 from app.logger import logger
 from app.models.chat_models import SafetyReview
 from pydantic import BaseModel, ValidationError
@@ -137,6 +139,7 @@ class LLMService:
             model = self.get_model_for_capability(ModelCapability.QUESTION_ANSWERING)
 
         max_tokens = min(max_tokens, settings.llm_max_output_tokens)
+        started, usage, ok = time.perf_counter(), None, False
         
         try:
           if settings.llm_provider != 'ollama':
@@ -156,12 +159,13 @@ class LLMService:
                 temperature=temperature,
           )
           
+          usage = getattr(completion, 'usage', None)
           response = completion.choices[0].message.content or ""
+          ok = True
           self.last_call_status = 'online'
           self.last_call_reason = None
           self.last_call_at = datetime.now(timezone.utc).isoformat()
           logger.info(f"Generated {len(response)} characters")
-          usage = getattr(completion, 'usage', None)
           if usage is not None:
               logger.bind(model=model, prompt_tokens=usage.prompt_tokens,
                           completion_tokens=usage.completion_tokens,
@@ -174,6 +178,8 @@ class LLMService:
             self.last_call_at = datetime.now(timezone.utc).isoformat()
             logger.error(f"Error generating with HuggingFace Router: {e}")
             raise
+        finally:
+            record_model_call(started, usage, ok)
         
     async def summarize(self,text:str,context:str="") -> str:
         """Summarize text using the configured model"""

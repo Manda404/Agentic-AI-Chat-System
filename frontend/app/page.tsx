@@ -7,6 +7,7 @@ import type {
   KeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readChatStream, type ProgressEvent } from "./chat-stream";
 import {
@@ -1441,6 +1442,9 @@ export default function Home() {
                   <FileText size={12} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 4 }} />
                   {lastResponse?.context_messages ?? 0}
                 </span>
+                <Link href="/observability" style={{ ...styles.themeToggle, textDecoration: "none" }}>
+                  <BarChart3 size={12} /> observability
+                </Link>
                 <ThemeToggleButton theme={theme} onToggle={toggleTheme} />
               </div>
             </div>

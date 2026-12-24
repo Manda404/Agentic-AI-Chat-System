@@ -1,5 +1,6 @@
 """One hard call counter shared by all roles of a request."""
 from app.services.llm_service import ModelCapability
+from app.services.trace_store import agent_role
 
 
 class AgentBudgetExceeded(RuntimeError):
@@ -22,6 +23,7 @@ class AgentBudget:
         self.state.evaluation['llm_calls'] = self.calls
         counts = self.state.evaluation.setdefault('calls_by_role', {})
         counts[role] = counts.get(role, 0) + 1
+        agent_role.set(role)
         return await self.llm.generate(prompt=prompt, capability=ModelCapability.QUESTION_ANSWERING,
                                        temperature=0.0, max_tokens=max_tokens)
 

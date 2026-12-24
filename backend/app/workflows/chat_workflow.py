@@ -1,4 +1,5 @@
 """Bounded chat graph with team, autonomous or specialist research, a simple baseline and direct routes. Redis holds conversation history; LangGraph controls execution and correction budgets."""
+import asyncio
 import time
 import uuid
 from typing import Optional
@@ -26,6 +27,7 @@ from app.state.graph_state import GraphStateDict
 from app.tools import CalculatorTool, CitationValidatorTool, DocumentListTool
 from app.workflows.routing import route_request
 from app.services.progress import report_progress
+from app.services.trace_store import build_trace, model_calls
 from app.workflows.autonomous_workflow import AutonomousWorkflow
 from app.workflows.specialist_workflow import SpecialistWorkflow
 from app.workflows.team_workflow import TeamWorkflow
@@ -34,11 +36,12 @@ from app.workflows.team_workflow import TeamWorkflow
 class ChatWorkflow:
     """The team, autonomous or specialist workflow, plus a one-generation baseline for evaluation."""
 
-    def __init__(self, memory_service=None, search_service=None, llm_service=None, embedding_service=None, strategy=None):
+    def __init__(self, memory_service=None, search_service=None, llm_service=None, embedding_service=None, strategy=None, trace_store=None):
         strategy = settings.chat_strategy if strategy is None else strategy
         if strategy not in {"baseline", "specialist", "autonomous", "team"}:
             raise ValueError("Unknown documentary strategy.")
         self.strategy = strategy
+        self.trace_store = trace_store
         self.memory_service = memory_service or RedisMemoryService(settings.redis_url, settings.redis_ttl_seconds)
         self.search_service = search_service or SearchService()
         self.llm_service = llm_service or LLMService()
@@ -139,6 +142,8 @@ class ChatWorkflow:
     async def run(self, request: ChatRequest, user_id: Optional[str] = None) -> ChatResponse:
         conversation_id = request.conversation_id or str(uuid.uuid4())
         set_log_context(thread_id=conversation_id, agent_type='workflow')
+        state, started, calls = None, time.perf_counter(), []
+        model_calls.set(calls)
         try:
             if len(request.message) > settings.max_user_message_chars:
                 return ChatResponse(conversation_id=conversation_id, route='safety',
@@ -166,4 +171,6 @@ class ChatWorkflow:
                 evaluation=state.evaluation, trace_id=conversation_id,
             )
         finally:
+            if self.trace_store and state:
+                await asyncio.to_thread(self.trace_store.save, build_trace(state, self.strategy, started, calls))
             clear_log_context()

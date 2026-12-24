@@ -20,6 +20,7 @@ from app.models.chat_models import AgentResult
 from app.models.research_models import ResearchTask
 from app.services.agent_budget import AgentBudget, BudgetShare
 from app.services.progress import report_progress
+from app.services.trace_store import agent_label
 from app.state import GraphState
 from app.workflows.autonomous_workflow import AutonomousState, AutonomousWorkflow, research_is_late, run_bounded
 from app.workflows.specialist_workflow import build_evidence
@@ -120,7 +121,8 @@ class TeamWorkflow:
         ctx['target'] = 'research'
         return ctx
 
-    async def _research_one(self, item, budget):
+    async def _research_one(self, number, item, budget):
+        agent_label.set(f'researcher_{number}')  # Each researcher runs in its own task, so the label stays local.
         research, child = item['research'], item['research']['state']
         child.metadata.pop('answer_failure', None)
         if item['feedback']:
@@ -142,7 +144,7 @@ class TeamWorkflow:
             # A TaskGroup cancels the other researchers on failure, so no call is spent for nothing.
             async with asyncio.TaskGroup() as group:
                 for number in ctx['pending']:
-                    group.create_task(self._research_one(tasks[number], BudgetShare(budget, share, reserve)))
+                    group.create_task(self._research_one(number, tasks[number], BudgetShare(budget, share, reserve)))
         except ExceptionGroup as group:
             failure = next((exc for exc in group.exceptions if isinstance(exc, PermissionError)), group.exceptions[0])
             if isinstance(failure, PermissionError):
