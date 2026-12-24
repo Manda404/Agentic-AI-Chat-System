@@ -29,6 +29,44 @@ flowchart LR
 
 An answer rejected by the verifier is never published. The verifier is a model too, so approval does not prove that the answer is true.
 
+## Team strategy
+
+`CHAT_STRATEGY=team` is optional. It has been tested with simulated model answers only, so its answer quality is not measured.
+
+```mermaid
+flowchart LR
+    Q[Question] --> P[Lead]
+    P -->|ambiguous| U[Ask the user]
+    P --> R1[Researcher 1]
+    P --> R2[Researcher 2]
+    P --> R3[Researcher 3]
+    R1 --> J[Evidence judge]
+    R2 --> J
+    R3 --> J
+    J -->|part not proven| R2
+    J --> W[Writer]
+    W --> E[Evaluator]
+    E -->|evidence missing| R2
+    E -->|sentence to fix| W
+    E -->|accepted| L[Local checks]
+```
+
+| Role | Class | Responsibility |
+|---|---|---|
+| Lead | ResearchLeadAgent | One to three sub-questions with one source each, or one clarification |
+| Researchers | Researcher (the autonomous loop) | Evidence for one sub-question; they do not see each other's passages |
+| Evidence judge | EvidenceJudgeAgent | Each part is proven, incomplete or contradictory. Skipped when there is one part |
+| Writer | WriterAgent | One answer that names the parts that are not proven |
+| Evaluator | AnswerEvaluatorAgent | Classifies every sentence; the server rejects a review that skips one |
+
+`team_workflow.py` enforces the limits. The autonomous rules on sources, permissions and web privacy also apply to each researcher. In addition:
+
+- **Budget:** at most `TEAM_MAX_LLM_CALLS` calls (14 by default, 8 to 24) shared by all roles. Parallel researchers cannot spend the calls kept for the judge, writer and evaluator.
+- **Follow-ups:** the judge can send researchers back once, and at most two follow-ups happen per question.
+- **Privacy:** web queries are filtered when the lead has read a conversation, or when a researcher receives feedback from a reviewer.
+- **Correction:** one correction or one repeated review. If unsupported sentences remain, they are removed and the answer says how many. An answer with no supported cited sentence, or one that hides a gap, is not published.
+- **Failure:** if one researcher loses access to a passage or the provider fails, all researchers stop.
+
 ## Specialist strategy
 
 `CHAT_STRATEGY=specialist` follows a fixed path with fewer calls. The source-specific researchers never
@@ -113,5 +151,5 @@ timeout, concurrency and provider failures. Provider tests use doubles.
 baseline remains a simple comparison: retrieval, one generation, then local checks.
 Explicit web/mixed modes route through specialist even with CHAT_STRATEGY=baseline.
 The older agent and multi_agent strategies were removed; the backend refuses to start with them.
-The CLI comparator compares baseline with autonomous, or with specialist using --strategy. See [RAG_SYSTEM.md](RAG_SYSTEM.md)
+The CLI comparator compares baseline with autonomous, or with team or specialist using --strategy. See [RAG_SYSTEM.md](RAG_SYSTEM.md)
 for retrieval and [FONCTIONNEMENT.md](FONCTIONNEMENT.md) for request flow.

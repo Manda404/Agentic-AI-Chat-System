@@ -37,6 +37,30 @@ def public_query(query, question, web_documents):
     return ' '.join(word for word in re.findall(r'\w+', query) if word.lower() in allowed) or question[:500]
 
 
+def research_is_late(started):
+    """Research must leave time to write and review."""
+    return time.perf_counter() - started > settings.documentary_agent_timeout_seconds * 0.6
+
+
+async def run_bounded(state, execution):
+    """Run a research graph within the time limit and turn every failure into an explicit reason."""
+    try:
+        async with asyncio.timeout(settings.documentary_agent_timeout_seconds):
+            await execution
+    except TimeoutError:
+        state.metadata['answer_failure'] = 'agent_timeout'
+    except AgentBudgetExceeded:
+        state.metadata['answer_failure'] = 'agent_budget_exhausted'
+    except ValueError:
+        state.metadata['answer_failure'] = 'invalid_agent_action'
+    except Exception as exc:
+        # Location only: a full traceback could log private passages.
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        logger.bind(conversation_id=state.conversation_id, error_type=type(exc).__name__,
+                    location=f'{frame.filename}:{frame.lineno}').error('Research workflow stopped.')
+        state.metadata.setdefault('answer_failure', generation_failure_reason(exc))
+
+
 class AutonomousState(TypedDict):
     state: object
     budget: object
@@ -55,6 +79,8 @@ class AutonomousState(TypedDict):
 
 
 class AutonomousWorkflow:
+    reserve = RESERVE
+
     def __init__(self, llm, tools):
         self.llm, self.tools = llm, tools
         self.agent, self.writer, self.verifier = AutonomousAgent(), WriterAgent(), EvidenceVerificationAgent()
@@ -111,8 +137,7 @@ class AutonomousWorkflow:
 
     async def _decide(self, ctx):
         state, budget = ctx['state'], ctx['budget']
-        late = time.perf_counter() - ctx['started'] > settings.documentary_agent_timeout_seconds * 0.6
-        if budget.remaining <= RESERVE or late:
+        if budget.remaining <= self.reserve or research_is_late(ctx['started']):
             return self._finish_research(ctx)
         report_progress('planning', 'Choosing the next step…')
         labels = {f'P{i}': doc for i, doc in enumerate(ctx['ledger'].values(), 1)}
@@ -160,11 +185,13 @@ class AutonomousWorkflow:
         labels = {f'P{i}': key for i, key in enumerate(ledger, 1)}
         ids = [labels[label] for label in decision.passages or []]
         query = decision.query
+        # A team researcher works on a sub-question; only the user's own words are known to be public.
+        user_question = state.metadata.get('user_question', state.user_message)
         observation = {'action': action, 'query': query, 'passages': decision.passages, 'success': False}
         ctx['observations'].append(observation)
         if action.startswith('search'):
-            if domain == 'web' and (state.conversation_context or any(not key.startswith('web:') for key in ledger)):
-                query = observation['query'] = public_query(query, state.user_message,
+            if domain == 'web' and (state.conversation_context or state.metadata.get('private_context') or any(not key.startswith('web:') for key in ledger)):
+                query = observation['query'] = public_query(query, user_question,
                                                             [doc for key, doc in ledger.items() if key.startswith('web:')])
             key = (domain, ' '.join(re.findall(r'\w+', query.lower())))
             if key in ctx['queries']:
@@ -175,7 +202,7 @@ class AutonomousWorkflow:
         report_progress('research', f"{action.replace('_', ' ')}{': ' + query if query else ''}")
         try:
             docs, comparison = await run_evidence_tool(self.tools, 'search' if action.startswith('search') else action, state, ledger,
-                domain=domain, query=query, passage_ids=ids, time_range=news_time_range(state.user_message) if domain == 'web' else None)
+                domain=domain, query=query, passage_ids=ids, time_range=news_time_range(user_question) if domain == 'web' else None)
         except PermissionError:
             # Never continue using a cached excerpt after access revocation.
             state.metadata['answer_failure'] = 'passage_unavailable'
@@ -255,20 +282,7 @@ class AutonomousWorkflow:
             if not self._sources(state):
                 state.metadata['answer_failure'] = 'web_search_unconfigured'
                 return
-            async with asyncio.timeout(settings.documentary_agent_timeout_seconds):
-                await self.graph.ainvoke(ctx, {'recursion_limit': 3 * budget.limit + 10})
-        except TimeoutError:
-            state.metadata['answer_failure'] = 'agent_timeout'
-        except AgentBudgetExceeded:
-            state.metadata['answer_failure'] = 'agent_budget_exhausted'
-        except ValueError:
-            state.metadata['answer_failure'] = 'invalid_agent_action'
-        except Exception as exc:
-            # Location only: a full traceback could log private passages.
-            frame = traceback.extract_tb(exc.__traceback__)[-1]
-            logger.bind(conversation_id=state.conversation_id, error_type=type(exc).__name__,
-                        location=f'{frame.filename}:{frame.lineno}').error('Autonomous workflow stopped.')
-            state.metadata.setdefault('answer_failure', generation_failure_reason(exc))
+            await run_bounded(state, self.graph.ainvoke(ctx, {'recursion_limit': 3 * budget.limit + 10}))
         finally:
             state.evaluation.update(llm_calls=budget.calls, llm_call_budget=budget.limit)
             state.evaluation['autonomous_agent'] = {'steps': len(ctx['observations']), 'searches': len(ctx['queries']),

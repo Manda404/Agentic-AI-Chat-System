@@ -24,3 +24,21 @@ class AgentBudget:
         counts[role] = counts.get(role, 0) + 1
         return await self.llm.generate(prompt=prompt, capability=ModelCapability.QUESTION_ANSWERING,
                                        temperature=0.0, max_tokens=max_tokens)
+
+
+class BudgetShare:
+    """Part of a request budget given to one researcher. Parallel shares can never spend the calls kept in reserve."""
+
+    def __init__(self, parent, limit, reserve):
+        self.parent, self.limit, self.reserve = parent, limit, reserve
+        self.calls = 0
+
+    @property
+    def remaining(self):
+        return min(self.limit - self.calls, self.parent.remaining - self.reserve)
+
+    async def generate(self, prompt, role, max_tokens=768):
+        if self.remaining <= 0:
+            raise AgentBudgetExceeded('agent_budget_exhausted')
+        self.calls += 1
+        return await self.parent.generate(prompt, role, max_tokens)

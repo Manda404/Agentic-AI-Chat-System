@@ -13,6 +13,18 @@
 Limits are described in [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md).
 Diagnostics are in evaluation.autonomous_agent, calls_by_role and collaboration.
 
+## Team strategy
+
+1. The lead splits the question into one to three sub-questions and picks a source for each.
+2. One researcher per sub-question works in parallel, with the autonomous actions above.
+3. With several parts, the judge checks the evidence of each one. It can send the researchers concerned back once.
+4. The writer answers and names the parts that are not proven.
+5. The evaluator checks every sentence. It accepts, asks for one correction, or asks for more evidence.
+6. Sentences that are still unsupported are removed, or the answer is withheld.
+7. Local citation and secret checks run before publication.
+
+Diagnostics are in evaluation.team, answer_review, calls_by_role and collaboration.
+
 ## Specialist strategy
 
 1. Startup builds services without an LLM probe. Set CHAT_STRATEGY=specialist.

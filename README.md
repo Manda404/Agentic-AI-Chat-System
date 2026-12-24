@@ -13,6 +13,12 @@ citations, and a verifier can send the agent back to research. Each question use
 `AUTONOMOUS_MAX_LLM_CALLS` model calls (10 by default). Its limits and privacy rules are in the
 [architecture guide](docs/ARCHITECTURE_AGENT.md).
 
+**Team of agents (`CHAT_STRATEGY=team`, optional).** A lead splits the question into one to three
+sub-questions. One researcher per sub-question works in parallel. A judge checks the evidence of
+each part and sends back only the researcher concerned. After writing, an evaluator checks the
+answer sentence by sentence; unsupported sentences are corrected or removed. It uses at most
+`TEAM_MAX_LLM_CALLS` calls (14 by default) and has only been tested with simulated model answers.
+
 The rest of this section describes `CHAT_STRATEGY=specialist`, a fixed path with fewer calls.
 
 | Role | Implementation | Exclusive responsibility |
@@ -161,8 +167,9 @@ running the services individually.
 | Backend variable | Purpose |
 |---|---|
 | `LLM_PROVIDER=huggingface` | Selected generation provider |
-| `CHAT_STRATEGY=autonomous` | Autonomous loop; `specialist` and `baseline` are the alternatives |
+| `CHAT_STRATEGY=autonomous` | Autonomous loop; `team`, `specialist` and `baseline` are the alternatives |
 | `AUTONOMOUS_MAX_LLM_CALLS=10` | Hard cap per autonomous question, from 4 to 20 |
+| `TEAM_MAX_LLM_CALLS=14` | Hard cap per team question, from 8 to 24 |
 | `PROVIDER_DAILY_REQUEST_LIMIT=50` | Shared daily HF request ceiling; zero blocks all |
 | `PROVIDER_BUDGET_PATH` | SQLite counter file; use persistent storage for durable limits |
 | `LLM_MAX_OUTPUT_TOKENS=768`, `MAX_HISTORY_CHARS=2000` | Output and history limits |

@@ -78,3 +78,48 @@ class ReviewDecision(BaseModel):
         if self.approved and self.next_step != 'reject':
             raise ValueError('An approved answer cannot request correction')
         return self
+
+
+class ResearchTask(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    question: str = Field(min_length=1, max_length=400)
+    source: Literal['documents', 'web']
+
+
+class TeamPlan(BaseModel):
+    """Sub-questions chosen by the research lead, or one clarification."""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    goal: str | None = Field(default=None, max_length=500)
+    tasks: list[ResearchTask] = Field(default_factory=list, max_length=3)
+    ask_user: str | None = Field(default=None, max_length=300)
+
+    @model_validator(mode='after')
+    def one_outcome(self):
+        if bool(self.tasks) == bool(self.ask_user):
+            raise ValueError('Return either tasks or ask_user.')
+        if self.ask_user and not self.ask_user.endswith('?'):
+            raise ValueError('ask_user must be a question.')
+        return self
+
+
+class TaskVerdict(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    task: int
+    status: Literal['proven', 'incomplete', 'contradictory']
+    feedback: str = Field(default='', max_length=400)
+
+
+class EvidenceReview(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    verdicts: list[TaskVerdict] = Field(max_length=3)
+
+
+class AnswerReview(BaseModel):
+    """Every numbered sentence must appear in exactly one list; the server checks it."""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    supported: list[int]
+    unsupported: list[int]
+    no_claim: list[int]
+    complete: bool
+    feedback: str = Field(default='', max_length=1200)
+    research_task: int | None = None

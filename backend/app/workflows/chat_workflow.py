@@ -1,4 +1,4 @@
-"""Bounded chat graph with autonomous or specialist research, a simple baseline and direct routes. Redis holds conversation history; LangGraph controls execution and correction budgets."""
+"""Bounded chat graph with team, autonomous or specialist research, a simple baseline and direct routes. Redis holds conversation history; LangGraph controls execution and correction budgets."""
 import time
 import uuid
 from typing import Optional
@@ -28,14 +28,15 @@ from app.workflows.routing import route_request
 from app.services.progress import report_progress
 from app.workflows.autonomous_workflow import AutonomousWorkflow
 from app.workflows.specialist_workflow import SpecialistWorkflow
+from app.workflows.team_workflow import TeamWorkflow
 
 
 class ChatWorkflow:
-    """The autonomous or specialist workflow, plus a one-generation baseline for evaluation."""
+    """The team, autonomous or specialist workflow, plus a one-generation baseline for evaluation."""
 
     def __init__(self, memory_service=None, search_service=None, llm_service=None, embedding_service=None, strategy=None):
         strategy = settings.chat_strategy if strategy is None else strategy
-        if strategy not in {"baseline", "specialist", "autonomous"}:
+        if strategy not in {"baseline", "specialist", "autonomous", "team"}:
             raise ValueError("Unknown documentary strategy.")
         self.strategy = strategy
         self.memory_service = memory_service or RedisMemoryService(settings.redis_url, settings.redis_ttl_seconds)
@@ -46,6 +47,7 @@ class ChatWorkflow:
         tools = DocumentaryTools(self.retrieval, self.search_service)
         self.specialist_workflow = SpecialistWorkflow(self.llm_service, tools)
         self.autonomous_workflow = AutonomousWorkflow(self.llm_service, tools)
+        self.team_workflow = TeamWorkflow(self.llm_service, tools)
         self.rag_agent = RAGAgent(self.llm_service)
         self.summary_agent = SummaryAgent(self.llm_service)
         self.tool_executor = ToolExecutorAgent(CalculatorTool(), DocumentListTool(self.search_service))
@@ -73,7 +75,8 @@ class ChatWorkflow:
         return graph.compile()
 
     async def _documentary(self, state):
-        await (self.autonomous_workflow if self.strategy == 'autonomous' else self.specialist_workflow).run(state)
+        workflow = {'team': self.team_workflow, 'autonomous': self.autonomous_workflow}.get(self.strategy, self.specialist_workflow)
+        await workflow.run(state)
 
     def _node(self, name, handler):
         async def node(payload):
@@ -147,8 +150,8 @@ class ChatWorkflow:
             state = GraphState(conversation_id=conversation_id, user_message=request.message,
                                conversation_context=context, transaction_id=conversation_id,
                                metadata={'user_id': user_id, 'request_mode': request.mode},
-                               evaluation={'architecture': {'baseline': 'bounded_rag', 'specialist': 'specialist', 'autonomous': 'autonomous'}[self.strategy],
-                                           'llm_calls': 0, 'llm_call_budget': {'baseline': 1, 'specialist': settings.agent_max_llm_calls, 'autonomous': settings.autonomous_max_llm_calls}[self.strategy]})
+                               evaluation={'architecture': {'baseline': 'bounded_rag', 'specialist': 'specialist', 'autonomous': 'autonomous', 'team': 'team'}[self.strategy],
+                                           'llm_calls': 0, 'llm_call_budget': {'baseline': 1, 'specialist': settings.agent_max_llm_calls, 'autonomous': settings.autonomous_max_llm_calls, 'team': settings.team_max_llm_calls}[self.strategy]})
             await self.memory_service.append_message(conversation_id, 'user', request.message, owner_id=user_id)
             state = GraphState.from_mapping(await self.graph.ainvoke(state.to_dict()))
             answer = state.final_answer or 'I cannot produce a reliable answer to this request.'

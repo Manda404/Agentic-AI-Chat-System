@@ -92,7 +92,7 @@ type HealthResponse = {
   app: string;
   environment: string;
   llm_provider: string;
-  chat_strategy?: "baseline" | "specialist" | "autonomous";
+  chat_strategy?: "baseline" | "specialist" | "autonomous" | "team";
   agent_max_llm_calls?: number;
   llm_status?: "online" | "offline" | "unverified" | "checking";
   llm_checked_at?: string | null;
@@ -150,6 +150,7 @@ export default function Home() {
   ]);
   const [lastResponse, setLastResponse] = useState<ChatResponse | null>(null);
   const collaboration = (lastResponse?.evaluation?.collaboration ?? []) as Array<{ from: string; to: string; message: string }>;
+  const teamTasks = (lastResponse?.evaluation?.team as { tasks?: Array<{ question: string; source: string; status: string }> } | undefined)?.tasks ?? [];
   const answerStatus = (lastResponse?.evaluation?.answer as { status?: string } | undefined)?.status ?? "--";
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent[]>([]);
@@ -170,7 +171,7 @@ export default function Home() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const agentic = health?.chat_strategy === "specialist" || health?.chat_strategy === "autonomous";
+  const agentic = ["specialist", "autonomous", "team"].includes(health?.chat_strategy ?? "");
   const [healthLoading, setHealthLoading] = useState(true);
   const [healthError, setHealthError] = useState("");
   const [lastHealthCheck, setLastHealthCheck] = useState("");
@@ -1537,7 +1538,7 @@ export default function Home() {
                     {agentic && <option value="mixed">Documents and web — compare sources</option>}
                     <option value="general">General knowledge (no document sources)</option>
                   </select>
-                  {agentic && <span> · Up to {health.agent_max_llm_calls ?? 6} model calls per question</span>}
+                  {agentic && <span> · Up to {health?.agent_max_llm_calls ?? 6} model calls per question</span>}
                 </label>
                 <textarea
                   value={input}
@@ -1706,8 +1707,15 @@ export default function Home() {
                 {collaboration.length > 0 ? (
                   <section style={styles.terminalBlock} aria-label="Agent collaboration">
                     <div style={styles.terminalBlockTitle}>Agent collaboration — latest exchange</div>
-                    <p style={styles.smallMono}>{lastResponse?.evaluation?.architecture === "autonomous" ? "Decide → act → observe, repeated until the evidence is sufficient → write → verify." : "Selected researchers → evidence → writer → optional review."}</p>
+                    <p style={styles.smallMono}>{lastResponse?.evaluation?.architecture === "team" ? "Lead → parallel researchers → evidence judge → writer → sentence-by-sentence evaluator." : lastResponse?.evaluation?.architecture === "autonomous" ? "Decide → act → observe, repeated until the evidence is sufficient → write → verify." : "Selected researchers → evidence → writer → optional review."}</p>
                     <p style={styles.smallMono}>{String(lastResponse?.evaluation?.llm_calls ?? 0)}/{String(lastResponse?.evaluation?.llm_call_budget ?? 0)} LLM calls</p>
+                    {teamTasks.length > 1 ? (
+                      <ul style={{ paddingLeft: 20 }} aria-label="Evidence found for each part">
+                        {teamTasks.map((task, index) => (
+                          <li key={index} style={styles.smallMono}>[{task.source}] {task.question} — <strong>{task.status.replace("_", " ")}</strong></li>
+                        ))}
+                      </ul>
+                    ) : null}
                     <ol style={{ paddingLeft: 20 }}>
                       {collaboration.map((event, index) => (
                         <li key={index} style={styles.agentOutputCard}>

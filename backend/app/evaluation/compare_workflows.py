@@ -67,7 +67,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cases', type=Path, help='JSON array of EvaluationCase objects.')
     parser.add_argument('--owner-id', help='Owner of the evaluation corpus.')
-    parser.add_argument('--strategy', choices=['autonomous', 'specialist'], default='autonomous')
+    parser.add_argument('--strategy', choices=['team', 'autonomous', 'specialist'], default='autonomous')
     args = parser.parse_args()
     cases = [EvaluationCase(**item) for item in json.loads(args.cases.read_text())] if args.cases else DEFAULT_EVALUATION_CASES
     print(json.dumps(asyncio.run(main(cases, args.owner_id, args.strategy)), indent=2, ensure_ascii=False))

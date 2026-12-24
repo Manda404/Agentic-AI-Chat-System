@@ -5,6 +5,12 @@ for contracts and [../README.md](../README.md) for settings.
 
 - AutonomousAgent: chooses each step of the autonomous loop; never writes the answer.
 
+Used by the team strategy, with one Researcher (the autonomous loop) per sub-question and the writer:
+
+- ResearchLeadAgent: splits the question, chooses the source of each part, or asks for a clarification.
+- EvidenceJudgeAgent: decides whether each part is proven, incomplete or contradictory.
+- AnswerEvaluatorAgent: checks every sentence of the answer; never rewrites it.
+
 Used by the specialist strategy (the writer and verifier serve both):
 
 - SourcePlanningAgent: explicit/local source routing, optional LLM planning.
