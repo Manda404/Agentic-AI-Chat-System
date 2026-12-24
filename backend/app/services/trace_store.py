@@ -47,6 +47,17 @@ def percentile(values, share):
     return sorted(values)[max(0, -(-len(values) * share // 100) - 1)] if values else None
 
 
+def build_timeline(traces, now, hours):
+    """Typical and slowest durations per hour, six hours or day. Periods without a question are left out, not set to zero."""
+    size = 3600 if hours <= 24 else 6 * 3600 if hours <= 168 else 86400
+    buckets = {}
+    for trace in traces:
+        buckets.setdefault(trace['created_at'] // size * size, []).append(trace['ms'])
+    return {'from': (now - hours * 3600) // size * size, 'to': now // size * size + size, 'bucket_seconds': size,
+            'points': [{'start': start, 'questions': len(values), 'p50_ms': percentile(values, 50), 'p95_ms': percentile(values, 95)}
+                       for start, values in sorted(buckets.items())]}
+
+
 class TraceStore:
     # shortcut: local file, lost on redeploy without a persistent disk; move to MongoDB if the history must survive.
     def __init__(self, path=None):
@@ -69,9 +80,10 @@ class TraceStore:
             logger.bind(error_type=type(exc).__name__).warning('Trace not saved.')
 
     def report(self, hours):
+        now = int(time.time())
         with closing(self._connect()) as db:
             rows = db.execute('SELECT id, created_at, data FROM traces WHERE created_at >= ? ORDER BY id DESC',
-                              (int(time.time()) - hours * 3600,)).fetchall()
+                              (now - hours * 3600,)).fetchall()
         traces = [{'id': key, 'created_at': created, **json.loads(data)} for key, created, data in rows]
         tokens, statuses = {}, {}
         for trace in traces:
@@ -87,4 +99,4 @@ class TraceStore:
                            'citations_rejected': sum(trace['citations_ok'] is False for trace in traces),
                            'sentences_removed': sum(trace['removed'] for trace in traces),
                            'secrets_masked': sum(trace['redacted'] for trace in traces)},
-                'traces': traces[:RECENT]}
+                'timeline': build_timeline(traces, now, hours), 'traces': traces[:RECENT]}

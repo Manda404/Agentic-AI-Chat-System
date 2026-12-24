@@ -28,7 +28,8 @@ Diagnostics are in evaluation.team, answer_review, calls_by_role and collaborati
 ## Observability page
 
 Open `/observability` from the chat header. It shows the path of each question through the agents,
-durations, tokens by agent, answer checks and the latest results over 1, 7 or 30 days.
+durations over time, tokens by agent, answer checks and the latest results over 1, 7 or 30 days.
+It updates every 15 seconds while the tab is visible; Auto-refresh can be switched off.
 
 - **Access:** administrators only, except with `APP_ENV` set to development, local or test. Grant the role with `python -m app.grant_admin`.
 - **Stored data:** timings, token counts, source mode and outcomes. Never questions, answers, document names or users.

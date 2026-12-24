@@ -17,7 +17,7 @@ from app.models.auth_models import UserResponse
 from app.models.chat_models import ChatRequest
 from app.routers import observability_router
 from app.services.llm_service import LLMService
-from app.services.trace_store import TraceStore, percentile
+from app.services.trace_store import TraceStore, build_timeline, percentile
 from app.workflows.chat_workflow import ChatWorkflow
 from app.workflows.team_workflow import TeamWorkflow
 import test_langgraph_workflow as helpers
@@ -91,6 +91,14 @@ class ObservabilityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.store.report(24 * 60)['questions'], 1)
         self.assertEqual([percentile(range(1, 101), p) for p in (50, 95)], [50, 95])
         self.assertEqual((percentile([7], 95), percentile([], 50)), (7, None))
+
+    def test_timeline_groups_durations_and_leaves_gaps(self):
+        now = 10 * 86400 + 1800
+        line = build_timeline([{'created_at': now, 'ms': 300}, {'created_at': now - 60, 'ms': 100}, {'created_at': now - 24 * 3600, 'ms': 50}], now, 24)
+        self.assertEqual(line['points'], [{'start': 9 * 86400, 'questions': 1, 'p50_ms': 50, 'p95_ms': 50},
+                                          {'start': 10 * 86400, 'questions': 2, 'p50_ms': 100, 'p95_ms': 300}])
+        self.assertEqual((line['from'], line['to']), (9 * 86400, 10 * 86400 + 3600))
+        self.assertEqual([build_timeline([], now, hours)['bucket_seconds'] for hours in (24, 168, 720)], [3600, 21600, 86400])
 
     def test_route_requires_a_session_and_an_admin_in_production(self):
         app = FastAPI()

@@ -130,12 +130,20 @@ const quickPrompts = [
 
 const WELCOME_MESSAGE = `Hello, I am the Agentic RAG Platform assistant.
 
-Project goal:
-- turn internal documents into reliable, source-backed answers;
-- combine document search, hybrid retrieval, and local citation checks;
-- expose the processing steps through sources, traces, and retrieval metrics.
+How I work:
+- I search your documents or the web, and search again when evidence is missing;
+- I answer with citations, so you can check every source;
+- I say so when the evidence is not sufficient, instead of guessing.
 
-Built by Manda Surel to demonstrate a document assistant with a bounded RAG workflow.`;
+The activity panel shows what each agent did. Built by Manda Surel.`;
+
+// Only what every agent strategy does; the optional roles are visible in the activity panel.
+const HOW_IT_WORKS = [
+  ["Decide", "Agents choose the source and the search words for your question."],
+  ["Research", "They read the passages found and search again if something is missing."],
+  ["Write", "One agent writes the answer from those passages, with citations."],
+  ["Check", "Without valid citations or enough evidence, the answer is withheld."],
+];
 
 const MAX_ACTIVITY_LOGS = 100;
 
@@ -1049,7 +1057,7 @@ export default function Home() {
             <div style={authTopBarStyle}>
               <div style={styles.monoBrand}>
                 <Bot size={16} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 6 }} />
-                document RAG
+                Agentic RAG Platform
               </div>
               <div style={cornerMetaStyle}>
                 <span>{clock || "--:--:--"}</span>
@@ -1060,39 +1068,29 @@ export default function Home() {
 
             <div style={authGridStyle}>
               <div style={styles.authIntro}>
-                <div style={styles.sectionKicker}>agentic rag platform</div>
-                <h1 style={authTitleStyle}>documentary RAG</h1>
+                <h1 style={authTitleStyle}>AI agents that search, answer and show their proof</h1>
                 <p style={styles.authText}>
-                  A document assistant built by Manda Surel to turn internal knowledge into reliable, sourced, and usable answers.
+                  Ask a question about your documents or the web. The agents decide what to search, look again when
+                  evidence is missing, and say so when they cannot prove an answer.
                 </p>
+                {modelNotice && <p role="alert" style={{ fontSize: 12, lineHeight: 1.6, margin: 0 }}>{modelNotice}</p>}
 
-                <div style={styles.cornerCard}>
-                  <StatusDot label="backend" tone={backendTone} />
-                  <StatusDot label="redis" tone={redisTone} />
-                  <StatusDot label="mongodb" tone={mongoTone} />
-                  <StatusDot label="model" tone={modelTone} statusText={modelStatusText} />
-                  {modelNotice && <p role="alert" style={{ fontSize: 12, lineHeight: 1.6, margin: "8px 0 0" }}>{modelNotice}</p>}
-                </div>
-
-                <div style={quickInfoGridStyle}>
-                  <InfoMiniCard label="provider" value={health?.llm_provider ?? "unknown"} />
-                  <InfoMiniCard
-                    label="last check"
-                    value={lastHealthCheck || "--:--:--"}
-                  />
-                </div>
+                <ol aria-label="How a question is answered" style={{ ...quickInfoGridStyle, margin: 0, padding: 0, listStyle: "none" }}>
+                  {HOW_IT_WORKS.map(([title, text], index) => (
+                    <li key={title} style={styles.infoMiniCard}>
+                      <strong style={styles.infoMiniValue}>{index + 1}. {title}</strong>
+                      <span style={styles.infoMiniText}>{text}</span>
+                    </li>
+                  ))}
+                </ol>
 
                 <div style={styles.projectBrief}>
                   <div style={styles.projectBriefHeader}>
                     <span style={styles.projectBriefEyebrow}>Created by</span>
                     <strong style={styles.projectBriefAuthor}>Manda Surel</strong>
                   </div>
-                  <p style={styles.projectBriefText}>
-                    A document assistant for querying internal documents,
-                    retrieving relevant passages, and generating reviewed answers
-                    with citations, traces, and retrieval context.
-                  </p>
                   <div style={styles.projectBriefMeta}>
+                    <span>LangGraph</span>
                     <span>FastAPI</span>
                     <span>Next.js</span>
                     <span>MongoDB Atlas</span>
@@ -1856,22 +1854,6 @@ function StatusDot({
   );
 }
 
-function InfoMiniCard({ label, value }: { label: string; value: string }) {
-  return (
-    <div style={styles.infoMiniCard}>
-      <div style={styles.infoMiniLabel}>
-        {label === "provider" ? (
-          <Bot size={10} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 4 }} />
-        ) : (
-          <Clock size={10} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 4 }} />
-        )}
-        {label}
-      </div>
-      <div style={styles.infoMiniValue}>{value}</div>
-    </div>
-  );
-}
-
 function TerminalLine({
   label,
   value,
@@ -2108,9 +2090,8 @@ const styles: Record<string, CSSProperties> = {
   authTitle: {
     margin: 0,
     fontSize: 38,
-    lineHeight: 1.05,
+    lineHeight: 1.15,
     color: "var(--text-primary)",
-    textTransform: "lowercase",
   },
   authTitleMobile: {
     fontSize: 28,
@@ -2121,15 +2102,6 @@ const styles: Record<string, CSSProperties> = {
     lineHeight: 1.9,
     color: "var(--text-tertiary)",
     maxWidth: 620,
-  },
-  cornerCard: {
-    display: "grid",
-    gap: 10,
-    padding: 14,
-    maxWidth: 360,
-    borderRadius: 16,
-    border: "1px solid var(--border-muted-soft)",
-    background: "var(--surface-card)",
   },
   quickInfoGrid: {
     display: "grid",
@@ -2147,17 +2119,16 @@ const styles: Record<string, CSSProperties> = {
     background: "var(--surface-card)",
     display: "grid",
     gap: 8,
-  },
-  infoMiniLabel: {
-    color: "var(--text-label)",
-    fontSize: 10,
-    textTransform: "uppercase",
-    letterSpacing: "0.12em",
+    alignContent: "start",
   },
   infoMiniValue: {
     color: "var(--text-primary)",
+    fontSize: 14,
+  },
+  infoMiniText: {
+    color: "var(--text-tertiary)",
     fontSize: 12,
-    wordBreak: "break-word",
+    lineHeight: 1.6,
   },
   projectBrief: {
     borderLeft: "2px solid var(--accent)",
@@ -2180,12 +2151,6 @@ const styles: Record<string, CSSProperties> = {
     color: "var(--text-primary)",
     fontSize: 18,
     lineHeight: 1.2,
-  },
-  projectBriefText: {
-    margin: 0,
-    color: "var(--text-tertiary)",
-    fontSize: 13,
-    lineHeight: 1.8,
   },
   projectBriefMeta: {
     display: "flex",

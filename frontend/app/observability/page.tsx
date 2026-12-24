@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
-import { buildFlow, seconds, type ModelCall } from "./flow";
+import { buildFlow, plotTimeline, seconds, type ModelCall, type Timeline } from "./flow";
 import css from "./observability.module.css";
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://127.0.0.1:8000";
 const TOKEN_STORAGE_KEY = "agentic-rag-platform-token";
+const REFRESH_MS = 15_000;
 
 type Trace = {
   id: number; created_at: number; strategy: string; mode: string | null; route: string | null; status: string;
@@ -16,7 +17,7 @@ type Trace = {
 
 type Report = {
   questions: number; p50_ms: number | null; p95_ms: number | null; calls_today: number; daily_call_limit: number;
-  statuses: Record<string, number>; tokens_by_agent: Record<string, number>; traces: Trace[];
+  statuses: Record<string, number>; tokens_by_agent: Record<string, number>; timeline: Timeline; traces: Trace[];
   checks: { citations_ok: number; citations_rejected: number; sentences_removed: number; secrets_masked: number };
 };
 
@@ -27,17 +28,50 @@ function Status({ value }: { value: string }) {
   return <span className={css.status}>{ok ? <CheckCircle2 size={14} className={css.good} /> : <XCircle size={14} className={css.bad} />}{words(value)}</span>;
 }
 
+function DurationChart({ timeline }: { timeline: Timeline }) {
+  const [active, setActive] = useState<number | null>(null);
+  const { max, dots, path, width } = plotTimeline(timeline);
+  const short = timeline.bucket_seconds < 86400;
+  const label = (start: number) => new Date(start * 1000).toLocaleString([], short
+    ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" });
+  const shown = dots.find((dot) => dot.start === active);
+  return (
+    <div className={css.chart}>
+      <div className={css.yAxis} aria-hidden><span>{seconds(max)}</span><span>{seconds(max / 2)}</span><span>0</span></div>
+      <div className={css.plot} onMouseLeave={() => setActive(null)}>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden><path d={path} /></svg>
+        {dots.map((dot) => (
+          <div key={dot.start}>
+            <button type="button" className={css.hit} style={{ left: `${dot.x - width / 2}%`, width: `${width}%` }}
+              aria-label={`${label(dot.start)}: ${dot.questions} question(s), typical ${seconds(dot.p50_ms)}, slowest ${seconds(dot.p95_ms)}`}
+              onMouseEnter={() => setActive(dot.start)} onFocus={() => setActive(dot.start)} onBlur={() => setActive(null)} />
+            <span className={css.dot} style={{ left: `${dot.x}%`, top: `${dot.y}%` }} />
+          </div>
+        ))}
+        {shown ? (
+          <div className={css.tooltip} style={shown.x > 50 ? { right: `${100 - shown.x + width / 2}%`, marginRight: 8 } : { left: `${shown.x + width / 2}%`, marginLeft: 8 }}>
+            <strong>{seconds(shown.p50_ms)}</strong> typical<br />{seconds(shown.p95_ms)} slowest (p95)<br />
+            <span className={css.muted}>{shown.questions} question{shown.questions > 1 ? "s" : ""}, from {label(shown.start)}</span>
+          </div>
+        ) : null}
+      </div>
+      <div className={css.xAxis} aria-hidden><span>{label(timeline.from)}</span><span>{label(timeline.to)}</span></div>
+    </div>
+  );
+}
+
 export default function ObservabilityPage() {
   const [hours, setHours] = useState(24);
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [live, setLive] = useState(true);
+  const [updatedAt, setUpdatedAt] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const load = useCallback(async (signal?: AbortSignal, silent = false) => {
     const token = window.localStorage.getItem(TOKEN_STORAGE_KEY);
-    setLoading(true);
-    setError("");
+    if (!silent) setLoading(true);
     try {
       if (!token) throw new Error("Sign in from the chat page first.");
       const response = await fetch(`${BACKEND_URL}/api/v1/observability?hours=${hours}`, { headers: { Authorization: `Bearer ${token}` }, signal });
@@ -45,9 +79,12 @@ export default function ObservabilityPage() {
       if (response.status === 403) throw new Error("This page is reserved for administrators.");
       if (!response.ok) throw new Error("The report is unavailable. Try again later.");
       setReport(await response.json());
+      setUpdatedAt(new Date().toLocaleTimeString());
+      setError("");
     } catch (cause) {
       if (signal?.aborted) return;
-      setReport(null);
+      // A failed automatic update keeps the last report on screen.
+      if (!silent) setReport(null);
       setError(cause instanceof TypeError ? "The backend cannot be reached." : (cause as Error).message);
     }
     setLoading(false);
@@ -58,6 +95,20 @@ export default function ObservabilityPage() {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  useEffect(() => {
+    if (!live) return;
+    const controller = new AbortController();
+    let timer = 0;
+    const next = () => {
+      timer = window.setTimeout(async () => {
+        if (!document.hidden) await load(controller.signal, true);
+        if (!controller.signal.aborted) next();
+      }, REFRESH_MS);
+    };
+    next();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [live, load]);
 
   const selected = report?.traces.find((trace) => trace.id === selectedId) ?? report?.traces[0];
   const tokens = Object.entries(report?.tokens_by_agent ?? {}).sort((a, b) => b[1] - a[1]);
@@ -76,6 +127,7 @@ export default function ObservabilityPage() {
               <option value={168}>Last 7 days</option>
               <option value={720}>Last 30 days</option>
             </select>
+            <label className={`${css.control} ${css.check}`}><input type="checkbox" checked={live} onChange={(event) => setLive(event.target.checked)} /> Auto-refresh</label>
             <button type="button" className={css.control} disabled={loading} onClick={() => void load()}><RefreshCw size={14} /> Refresh</button>
           </div>
         </header>
@@ -97,6 +149,11 @@ export default function ObservabilityPage() {
 
             {selected ? (
               <>
+                <section className={css.panel}>
+                  <h2>Typical duration over time (p50)</h2>
+                  <DurationChart timeline={report.timeline} />
+                </section>
+
                 <section className={css.panel}>
                   <h2>Agent path — {words(selected.strategy)}, {new Date(selected.created_at * 1000).toLocaleString()}</h2>
                   {selected.calls.length ? (
@@ -172,7 +229,7 @@ export default function ObservabilityPage() {
                 </section>
               </>
             ) : <p className={css.panel}>No question in this period. Ask one in the chat, then refresh.</p>}
-            <p className={css.muted}>Questions, answers and document names are never stored here. History is kept for 30 days.</p>
+            <p className={css.muted}>Questions, answers and document names are never stored here. History is kept for 30 days. Updated at {updatedAt}.</p>
           </>
         ) : null}
       </div>

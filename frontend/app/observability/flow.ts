@@ -26,3 +26,19 @@ export function seconds(ms: number | null): string {
   if (ms === null) return "--";
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
+
+export type Timeline = {
+  from: number; to: number; bucket_seconds: number;
+  points: Array<{ start: number; questions: number; p50_ms: number; p95_ms: number }>;
+};
+
+/** Positions in percent of the plot. The line is only drawn between neighbouring periods, never across a gap. */
+export function plotTimeline(timeline: Timeline) {
+  const { from, to, bucket_seconds: size, points } = timeline;
+  const highest = Math.max(1, ...points.map((point) => point.p50_ms));
+  const power = 10 ** Math.floor(Math.log10(highest));
+  const max = [1, 2, 5, 10].map((step) => step * power).find((value) => value >= highest) ?? highest;
+  const dots = points.map((point) => ({ ...point, x: ((point.start + size / 2 - from) / (to - from)) * 100, y: 100 - (point.p50_ms / max) * 100 }));
+  const path = dots.map((dot, index) => `${index && dot.start - dots[index - 1].start === size ? "L" : "M"}${dot.x} ${dot.y}`).join(" ");
+  return { max, dots, path, width: (size / (to - from)) * 100 };
+}

@@ -32,3 +32,15 @@
 .row button { padding: 4px 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .row[data-selected="true"] { background: var(--accent-glow-soft); }
 .status { display: inline-flex; vertical-align: middle; align-items: center; gap: 6px; }
+.check { cursor: pointer; }
+.check input { accent-color: var(--accent-strong); }
+.chart { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; }
+.yAxis { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; color: var(--text-tertiary); font-size: 11px; line-height: 1; }
+.plot { position: relative; height: 180px; border-bottom: 1px solid var(--border-muted-strong); background: linear-gradient(var(--border-muted-soft) 1px, transparent 1px) 0 0 / 100% 50%; }
+.plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.plot path { fill: none; stroke: var(--accent-strong); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--accent-strong); box-shadow: 0 0 0 2px var(--bg-page); pointer-events: none; }
+.hit { position: absolute; top: 0; height: 100%; padding: 0; border: 0; background: none; cursor: default; }
+.hit:hover, .hit:focus-visible { background: var(--accent-glow-soft); outline: 1px solid var(--border-accent); }
+.tooltip { position: absolute; top: 6px; z-index: 1; padding: 8px 10px; border: 1px solid var(--border-muted-strong); border-radius: 8px; background: var(--bg-page); color: var(--text-primary); white-space: nowrap; pointer-events: none; }
+.xAxis { grid-column: 2; display: flex; justify-content: space-between; color: var(--text-tertiary); font-size: 11px; }
