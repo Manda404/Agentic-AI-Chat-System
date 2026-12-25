@@ -1,11 +1,26 @@
 """Hugging Face feature-extraction embeddings. Use router.huggingface.co/hf-inference/models/{model}/pipeline/feature-extraction. Earlier project checks received 404 from OpenAI-compatible /v1/embeddings for tested models, while the feature-extraction pipeline returned one vector per input. Implements the EmbeddingService protocol; actual provider/model availability must still be verified for the account."""
 
 import math
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import httpx
 
 from app.config.settings import settings
 from app.logger import logger
+from app.services.provider_budget import reserve_provider_call
+
+_query_cache: ContextVar[dict | None] = ContextVar('embedding_query_cache', default=None)
+
+
+@contextmanager
+def request_embedding_cache():
+    """Reuse query vectors (or failures) within one retrieval, never across users."""
+    token = _query_cache.set({})
+    try:
+        yield
+    finally:
+        _query_cache.reset(token)
 
 FEATURE_EXTRACTION_URL = "https://router.huggingface.co/hf-inference/models/{model}/pipeline/feature-extraction"
 
@@ -33,7 +48,21 @@ class HuggingFaceEmbeddingService:
 
     async def embed_query(self, text: str) -> list[float]:
         """Return the embedding vector of one user query."""
-        vectors = await self.embed_texts([text])
+        cache = _query_cache.get()
+        key = (id(self), self.model, text)
+        if cache is not None and key in cache:
+            value = cache[key]
+            if isinstance(value, Exception):
+                raise value
+            return list(value)
+        try:
+            vectors = await self.embed_texts([text])
+        except Exception as exc:
+            if cache is not None:
+                cache[key] = exc
+            raise
+        if cache is not None:
+            cache[key] = list(vectors[0])
         return vectors[0]
 
     async def embed_texts(self, texts: list[str]) -> list[list[float]]:
@@ -47,6 +76,7 @@ class HuggingFaceEmbeddingService:
         async with httpx.AsyncClient(timeout=30.0) as client:
             for start in range(0, len(texts), 32):
                 batch = texts[start:start + 32]
+                await reserve_provider_call()
                 response = await client.post(
                     url,
                     headers={"Authorization": f"Bearer {self.api_key}"},

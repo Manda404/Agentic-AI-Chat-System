@@ -1,17 +1,22 @@
 """Pydantic authentication schemas for auth_router."""
 
-from pydantic import BaseModel, EmailStr, Field
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, EmailStr, Field
+
+# One account per address, whatever the letter case.
+AccountEmail = Annotated[EmailStr, AfterValidator(str.lower)]
 
 
 class RegisterRequest(BaseModel):
     """Request body for POST /api/v1/auth/register."""
-    email: EmailStr
+    email: AccountEmail
     password: str = Field(min_length=6)
 
 
 class LoginRequest(BaseModel):
     """Request body for POST /api/v1/auth/login."""
-    email: EmailStr
+    email: AccountEmail
     password: str = Field(min_length=6)
 
 
@@ -23,7 +28,8 @@ class TokenResponse(BaseModel):
 
 
 class UserResponse(BaseModel):
-    """Minimal authenticated-user representation."""
+    """Minimal authenticated-user representation. The role comes from the stored account, never from the email."""
     email: EmailStr
+    role: Literal["user", "admin"] = "user"
 
 

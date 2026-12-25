@@ -1,6 +1,7 @@
 """Central application configuration loaded from environment variables and .env through load_dotenv. Keep os.getenv calls here; other modules import the settings object. See backend/.env.example for development defaults and field descriptions."""
 
 import os
+from pathlib import Path
 from typing import List, Literal
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -32,6 +33,19 @@ class Settings(BaseModel):
     )
     
     llm_provider: Literal["ollama", "huggingface"] = os.getenv("LLM_PROVIDER", "huggingface")
+    chat_strategy: Literal["baseline", "specialist", "autonomous", "team"] = os.getenv("CHAT_STRATEGY", "autonomous")
+    agent_max_llm_calls: int = Field(default=int(os.getenv("AGENT_MAX_LLM_CALLS", "6")), ge=3, le=12)
+    # Decisions, writing and reviews of one autonomous question.
+    autonomous_max_llm_calls: int = Field(default=int(os.getenv("AUTONOMOUS_MAX_LLM_CALLS", "10")), ge=4, le=20)
+    # Lead, parallel researchers, judge, writer and evaluator of one team question.
+    team_max_llm_calls: int = Field(default=int(os.getenv("TEAM_MAX_LLM_CALLS", "14")), ge=8, le=24)
+    agent_llm_planning: bool = os.getenv("AGENT_LLM_PLANNING", "false").lower() == "true"
+    agent_llm_verification: bool = os.getenv("AGENT_LLM_VERIFICATION", "false").lower() == "true"
+    llm_max_output_tokens: int = Field(default=int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "768")), gt=0)
+    max_history_chars: int = Field(default=int(os.getenv("MAX_HISTORY_CHARS", "2000")), ge=0)
+    # Shared by remote generation and embedding batches; zero blocks all remote calls.
+    provider_daily_request_limit: int = Field(default=int(os.getenv("PROVIDER_DAILY_REQUEST_LIMIT", "50")), ge=0)
+    provider_budget_path: str = os.getenv("PROVIDER_BUDGET_PATH", str(Path(__file__).resolve().parents[2] / ".usage" / "provider.sqlite3"))
     
     ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
     ollama_model: str = os.getenv("OLLAMA_MODEL", "llama3.1:8b")
@@ -70,11 +84,6 @@ class Settings(BaseModel):
     max_batch_files: int = int(os.getenv("MAX_BATCH_FILES", "20"))
     max_ingest_documents: int = int(os.getenv("MAX_INGEST_DOCUMENTS", "500"))
     max_ingested_snippet_chars: int = int(os.getenv("MAX_INGESTED_SNIPPET_CHARS", "5000"))
-    admin_emails: List[str] = [
-        item.strip().lower()
-        for item in os.getenv("ADMIN_EMAILS", "").split(",")
-        if item.strip()
-    ]
     reset_requires_admin: bool = os.getenv(
         "RESET_REQUIRES_ADMIN",
         "false" if IS_LOCAL_ENV else "true",

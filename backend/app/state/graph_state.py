@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, TypedDict
 
-from app.models.chat_models import AgentResult, ChatMessage, PlannerDecision, SearchResult, ToolResult
+from app.models.chat_models import AgentResult, ChatMessage, SearchResult, ToolResult
 
 
 class GraphStateDict(TypedDict, total=False):
@@ -19,7 +19,6 @@ class GraphStateDict(TypedDict, total=False):
     plan: List[str]
     tools: List[str]
     tool_results: List[ToolResult]
-    planner_decision: Optional[PlannerDecision]
     search_results: List[SearchResult]
     reranked_results: List[SearchResult]
     compressed_context: Optional[str]
@@ -39,7 +38,6 @@ class GraphStateDict(TypedDict, total=False):
     evaluation: Dict[str, Any]
     error: Optional[str]
     correction_attempted: bool
-    retrieval_correction_attempted: bool
     metadata: Dict[str, Any]
 
 
@@ -57,7 +55,6 @@ class GraphState:
     plan: List[str] = field(default_factory=list)
     tools: List[str] = field(default_factory=list)
     tool_results: List[ToolResult] = field(default_factory=list)
-    planner_decision: Optional[PlannerDecision] = None
     search_results: List[SearchResult] = field(default_factory=list)
     reranked_results: List[SearchResult] = field(default_factory=list)
     compressed_context: Optional[str] = None
@@ -77,12 +74,11 @@ class GraphState:
     evaluation: Dict[str, Any] = field(default_factory=dict)
     error: Optional[str] = None
     correction_attempted: bool = False
-    retrieval_correction_attempted: bool = False
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def selected_documents(self) -> List[SearchResult]:
-        if self.reranked_results or "reranked_count" in self.retrieval_metrics or "corrective_rag" in self.retrieval_metrics:
+        if self.reranked_results or "reranked_count" in self.retrieval_metrics:
             documents = self.reranked_results
         else:
             documents = self.search_results
@@ -125,8 +121,6 @@ class GraphState:
             item if isinstance(item, ToolResult) else ToolResult(**item)
             for item in values["tool_results"]
         ]
-        if values.get("planner_decision") and not isinstance(values["planner_decision"], PlannerDecision):
-            values["planner_decision"] = PlannerDecision(**values["planner_decision"])
         return cls(**values)
 
     def to_dict(self) -> GraphStateDict:

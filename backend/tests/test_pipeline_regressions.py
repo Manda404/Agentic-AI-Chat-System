@@ -11,7 +11,7 @@ from fastapi import HTTPException, UploadFile
 from app.config.settings import settings
 from app.data_ingest.document_processing import text_chunks
 from app.data_ingest.file_ingest import load_documents_from_directory
-from app.data_ingest.pdf_ingest import load_documents_from_pdf
+from app.data_ingest.pdf_ingest import _extract_pages
 from app.evaluation.metrics import score_response
 from app.evaluation.retrieval_metrics import precision_at_k, recall_at_k, ndcg_at_k
 from app.models.auth_models import UserResponse
@@ -38,7 +38,7 @@ class PipelineRegressions(unittest.IsolatedAsyncioTestCase):
     def test_pdf_keeps_end_of_long_page(self):
         text = 'intro ' * 1000 + 'UNIQUE END EVIDENCE'
         with patch('app.data_ingest.pdf_ingest.PdfReader', return_value=SimpleNamespace(pages=[Mock(extract_text=Mock(return_value=text))])):
-            docs = load_documents_from_pdf('guide.pdf')
+            docs = _extract_pages('guide.pdf')
         self.assertTrue(docs[0]['snippet'].endswith('UNIQUE END EVIDENCE'))
         chunks = text_chunks(docs[0]['snippet'], 500)
         self.assertTrue(chunks[-1].endswith('UNIQUE END EVIDENCE'))
@@ -78,14 +78,13 @@ class PipelineRegressions(unittest.IsolatedAsyncioTestCase):
         embedding = SimpleNamespace(embed_texts=AsyncMock(side_effect=RuntimeError('offline')))
         memory = SimpleNamespace(increment_value=AsyncMock())
         user = UserResponse(email='alice@example.com', full_name='Alice')
-        with TemporaryDirectory() as tmp, patch('app.routers.ingest_router.UPLOAD_DIRECTORY', Path(tmp)), patch('app.routers.ingest_router.BACKEND_ROOT', Path(tmp)), patch('app.routers.ingest_router.load_documents_from_file', side_effect=lambda *args: [{'title': 'random', 'snippet': 'PDF body', 'page_number': '1'}]):
+        with patch('app.routers.ingest_router.load_documents_from_file', side_effect=lambda *args: [{'title': 'random', 'snippet': 'PDF body', 'page_number': '1'}]):
             responses = []
             for _ in range(2):
                 upload = UploadFile(filename='guide.pdf', file=io.BytesIO(b'pdf'))
                 responses.append(await ingest_uploaded_file(upload, user, search, embedding))
                 await upload.close()
         self.assertEqual(ids[0], ids[1])
-        self.assertNotEqual(responses[0].stored_path, responses[1].stored_path)
         self.assertEqual(responses[0].embedded_count, 0)
         self.assertTrue(responses[0].warnings)
 
@@ -125,7 +124,7 @@ class PipelineRegressions(unittest.IsolatedAsyncioTestCase):
         context.__aenter__.return_value = client
         embedder = HuggingFaceEmbeddingService()
         embedder.api_key = 'fake'
-        with patch('app.services.embedding_service.httpx.AsyncClient', return_value=context), patch.object(settings, 'embedding_dimensions', 2):
+        with patch('app.services.embedding_service.httpx.AsyncClient', return_value=context), patch.object(settings, 'embedding_dimensions', 2), patch('app.services.embedding_service.reserve_provider_call', new_callable=AsyncMock):
             vectors = await embedder.embed_texts([str(i) for i in range(65)])
         self.assertEqual([v[0] for v in vectors], list(range(65)))
         self.assertEqual(client.post.await_count, 3)

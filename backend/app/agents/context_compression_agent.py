@@ -1,6 +1,7 @@
 """Local extractive context compression that preserves evidence labels and bounds context size."""
 
 import re
+import textwrap
 
 from app.logger import logger
 from app.models.chat_models import AgentResult, SearchResult
@@ -92,10 +93,12 @@ class ContextCompressionAgent:
     def _select_evidence(self, snippet: str, query_terms: set[str], budget: int) -> str:
         """Select relevant sentences rather than only the beginning of the passage."""
         text = " ".join(snippet.split())
-        if len(text) <= budget or not query_terms:
+        if len(text) <= budget or not query_terms or budget <= 0:
             return text[:budget].strip()
 
-        sentences = [sentence.strip() for sentence in re.split(r"(?<=[.!?])\s+", text) if sentence.strip()]
+        # Unpunctuated PDF text or tables form "sentences" larger than the budget: split them so they can be selected.
+        sentences = [part for sentence in re.split(r"(?<=[.!?])\s+", text)
+                     for part in textwrap.wrap(sentence, budget, break_on_hyphens=False)]
         if not sentences:
             return text[:budget].strip()
 
@@ -103,13 +106,13 @@ class ContextCompressionAgent:
         for position, sentence in enumerate(sentences):
             lowered = sentence.lower()
             overlap = sum(1 for term in query_terms if term in lowered)
-            score = overlap * 10 - position
-            scored.append((score, position, sentence))
+            scored.append((overlap, position, sentence))
 
         selected: list[tuple[int, str]] = []
         used = 0
-        for score, position, sentence in sorted(scored, key=lambda item: item[0], reverse=True):
-            if score <= 0 and selected:
+        # Relevance first; position only breaks ties, so evidence deep in a passage survives.
+        for overlap, position, sentence in sorted(scored, key=lambda item: (-item[0], item[1])):
+            if not overlap and selected:
                 break
             next_size = len(sentence) + (1 if selected else 0)
             if used + next_size > budget:

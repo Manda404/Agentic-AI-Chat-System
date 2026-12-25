@@ -1,4 +1,4 @@
-"""Registration, authentication and account lookup. Redis stores JSON accounts under user:<email> without expiration (ttl=-1). Passwords are hashed through app.utils.security and are never stored in plaintext."""
+"""Registration, authentication and account lookup. Redis stores JSON accounts under user:<email> without expiration. Passwords are hashed through app.utils.security and are never stored in plaintext."""
 
 import json
 from typing import Optional
@@ -17,18 +17,14 @@ class AuthService:
     async def register_user(self,request:RegisterRequest)->UserResponse:
         """Create an account unless the email already exists; raise ValueError on duplicates."""
         key = self.memory_service.user_key(request.email)
-        existing = await self.memory_service.get_value(key)
-
-        if existing:
-            logger.bind(user_id=request.email).debug("Registration rejected: user already exists.")
-            raise ValueError("User Already Exists.")
-
         payload = {
             "email": request.email,
             "hashed_password": hash_password(request.password)
         }
 
-        await self.memory_service.set_value(key, json.dumps(payload),ttl=-1)
+        if not await self.memory_service.create_value(key, json.dumps(payload)):
+            logger.bind(user_id=request.email).debug("Registration rejected: user already exists.")
+            raise ValueError("User Already Exists.")
         logger.bind(user_id=request.email, storage_key=key).info("User account created and stored.")
         return UserResponse(email=request.email)
 
@@ -54,4 +50,4 @@ class AuthService:
         if not stored_user:
             return None
         payload = json.loads(stored_user)
-        return UserResponse(email=payload["email"])
+        return UserResponse(email=payload["email"], role=payload.get("role", "user"))

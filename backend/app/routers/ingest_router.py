@@ -2,9 +2,10 @@
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Dict, List
-from uuid import uuid4
 from app.config.settings import settings
 from app.data_ingest.document_processing import stable_document_id, with_document_id, text_chunks
 from app.data_ingest.file_ingest import (
@@ -31,12 +32,13 @@ from app.services.search_service import SearchService
 router = APIRouter(prefix=settings.api_prefix, tags=["ingest"])
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
-UPLOAD_DIRECTORY = BACKEND_ROOT / "data"
+# Separate from the shared thread pool: slow PDFs must not block MongoDB or budget calls.
+PARSER_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="parser")
 
 
 def _is_admin(user: UserResponse) -> bool:
     """Check whether the current user may perform global operations."""
-    return user.email.lower() in settings.admin_emails
+    return user.role == "admin"
 
 
 def _require_admin_if_enabled(user: UserResponse, enabled: bool, operation: str) -> None:
@@ -44,7 +46,7 @@ def _require_admin_if_enabled(user: UserResponse, enabled: bool, operation: str)
     if enabled and not _is_admin(user):
         raise HTTPException(
             status_code=403,
-            detail=f"{operation} requires an admin account. Configure ADMIN_EMAILS.",
+            detail=f"{operation} requires an admin account.",
         )
 
 
@@ -71,16 +73,8 @@ def _resolve_batch_directory(directory_path: str) -> Path:
     return resolved
 
 
-def _available_upload_path(filename: str) -> Path:
-    """Build a safe upload path without overwriting an existing file."""
-    safe_name = Path(filename).name
-    return UPLOAD_DIRECTORY / f"{uuid4().hex}-{safe_name}"
-
-
-
 def _persist_upload(source, destination: Path, max_bytes: int) -> None:
-    """Copy the Starlette temporary upload into persistent local storage."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    """Copy the Starlette temporary upload to the parser's working file."""
     source.seek(0)
     bytes_written = 0
     with destination.open("wb") as target:
@@ -95,17 +89,6 @@ def _persist_upload(source, destination: Path, max_bytes: int) -> None:
                     detail=f"Uploaded file exceeds {max_bytes} bytes.",
                 )
             target.write(chunk)
-
-
-def _discard_failed_upload(destination: Path) -> None:
-    """Remove an uploaded file that could not be indexed."""
-    try:
-        if destination.exists():
-            destination.unlink()
-    except Exception as exc:
-        logger.bind(path=str(destination), reason=str(exc)).warning(
-            "Failed upload cleanup did not complete."
-        )
 
 
 def _clean_text(value: Any, limit: int | None = None) -> str:
@@ -276,7 +259,7 @@ async def ingest_uploaded_file(
     search_service: SearchService = Depends(get_search_service),
     embedding_service: HuggingFaceEmbeddingService = Depends(get_embedding_service),
 ) -> FileIngestResponse:
-    """Persist a PDF/CSV under data, then index its contents."""
+    """Index a PDF/CSV. The file itself is never kept: batch ingestion must not see private uploads."""
     logger.bind(user_id=current_user.email).info(f"File upload ingest requested: {file.filename}")
 
     if not file.filename:
@@ -287,16 +270,15 @@ async def ingest_uploaded_file(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    destination = _available_upload_path(file.filename)
     try:
-        await asyncio.to_thread(_persist_upload, file.file, destination, settings.max_upload_bytes)
-
-        logger.bind(user_id=current_user.email).info(
-            f"Uploaded file saved: {destination.relative_to(BACKEND_ROOT)}"
-        )
-
-        documents = await asyncio.to_thread(load_documents_from_file, str(destination), file_type)
-        # Random physical file names protect storage without changing logical identity.
+        with TemporaryDirectory(prefix="agentic-rag-upload-") as directory:
+            destination = Path(directory) / f"upload.{file_type}"
+            await asyncio.to_thread(_persist_upload, file.file, destination, settings.max_upload_bytes)
+            try:
+                documents = await asyncio.get_running_loop().run_in_executor(
+                    PARSER_POOL, load_documents_from_file, str(destination), file_type)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         original_stem = Path(file.filename).stem
         for document in documents:
             document["file_name"] = Path(file.filename).name
@@ -326,15 +308,12 @@ async def ingest_uploaded_file(
             file_name=file.filename,
             file_type=file_type,
             documents_processed=len(documents),
-            stored_path=str(destination.relative_to(BACKEND_ROOT)),
             **_embedding_summary(documents),
         )
 
     except HTTPException:
-        _discard_failed_upload(destination)
         raise
     except Exception as exc:
-        _discard_failed_upload(destination)
         logger.bind(user_id=current_user.email).exception(f"File ingest failed: {file.filename}")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -356,7 +335,8 @@ async def ingest_batch_from_directory(
     try:
         file_types_list = request.file_types if request.file_types else None
         parse_errors: list[str] = []
-        results = await asyncio.to_thread(
+        results = await asyncio.get_running_loop().run_in_executor(
+            PARSER_POOL,
             load_documents_from_directory,
             str(directory_path),
             file_types_list,  # type: ignore[arg-type]

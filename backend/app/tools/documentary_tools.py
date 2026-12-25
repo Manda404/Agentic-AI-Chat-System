@@ -1,6 +1,7 @@
 """Read-only document and web tools; access scope is supplied by the server."""
 from app.state import GraphState
 from app.services.tavily_service import TavilyService
+import re
 
 
 class DocumentaryTools:
@@ -36,5 +37,26 @@ class DocumentaryTools:
     def web_available(self):
         return self.web_service.available
 
-    async def rechercher_web(self, query):
-        return await self.web_service.search(query)
+    async def rechercher_web(self, query, *, time_range=None):
+        return await self.web_service.search(query, time_range=time_range)
+
+    async def comparer_passages(self, passage_ids, owner_id, discovered):
+        """Compare two discovered excerpts; recheck document access before reads.
+
+        Web excerpts use the request snapshot, never an arbitrary URL fetch.
+        Differences are observations, not a semantic contradiction verdict.
+        """
+        if len(passage_ids) != 2 or len(set(passage_ids)) != 2 or any(key not in discovered for key in passage_ids):
+            raise ValueError('Two distinct discovered passage IDs are required.')
+        documents = []
+        for key in passage_ids:
+            item = discovered[key] if key.startswith('web:') else await self.lire_passage(key, owner_id, set(discovered))
+            if item.document_id != key:
+                raise PermissionError('passage_unavailable')
+            documents.append(item.model_copy(update={'embedding': None}))
+        values = [set(re.findall(r'\b\d+(?:[.,]\d+)?\b', item.snippet)) for item in documents]
+        return documents, {'passage_ids': passage_ids,
+                           'identical_text': documents[0].snippet.strip() == documents[1].snippet.strip(),
+                           'numbers_only_in_first': sorted(values[0] - values[1])[:20],
+                           'numbers_only_in_second': sorted(values[1] - values[0])[:20],
+                           'semantic_contradiction_evaluated': False}

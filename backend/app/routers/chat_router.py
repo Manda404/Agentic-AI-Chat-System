@@ -1,6 +1,8 @@
 """Authenticated chat and conversation routes. POST /api/v1/chat delegates to ChatWorkflow; GET/DELETE /api/v1/conversations/{id}/context reads or clears owner-scoped Redis history."""
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
+from app.services.chat_stream import stream_chat
 
 from app.config.settings import settings
 from app.dependencies.auth_dependencies import get_current_user
@@ -12,6 +14,18 @@ from app.models.chat_models import ChatRequest, ChatResponse, ConversationContex
 from app.workflows.chat_workflow import ChatWorkflow
 
 router = APIRouter(prefix=settings.api_prefix, tags=["chat"])
+
+@router.post("/chat/stream")
+async def chat_stream(
+    request: ChatRequest,
+    current_user: UserResponse = Depends(get_current_user),
+    workflow: ChatWorkflow = Depends(get_chat_workflow),
+):
+    return StreamingResponse(
+        stream_chat(workflow, request, current_user.email),
+        media_type='text/event-stream',
+        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+    )
 
 @router.post("/chat", response_model=ChatResponse)
 async def chat(

@@ -1,20 +1,31 @@
-# Current document pipeline
+# RAG pipeline
 
-The current workflow uses Hugging Face and four collaborating agents, followed by local checks. The team may make one correction and uses at most thirteen LLM calls within a default 90-second deadline. See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md).
+How documents are ingested and how evidence reaches the writer. The agents that use this pipeline are described in [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md). Retrieval is shared by every chat strategy and by the benchmark.
 
 ## Ingestion
 
-`sample-data`, `upload` and `batch` share normalization and document preparation. PDF extraction preserves page boundaries; CSV requires `title`, `snippet` and `category`, with optional `source`. Long text is split with overlap without dropping its end. Fragments include owner, visibility, page, logical file name and stable ID; successful vectorization adds an embedding and model provenance.
+`sample-data`, `upload` and `batch` share the same document preparation.
 
-Embeddings are requested in batches of 32 and validated for count, dimension, finite numeric values and nonzero vectors. Failure leaves an explicitly reported text-only mode through `warnings` and `embedded_count`. Successful ingestion means a MongoDB write, not immediate Atlas index synchronization.
+- **PDF:** parsed by pypdf in a separate process with a time limit. Page boundaries are kept. A PDF without text is rejected because there is no OCR.
+- **CSV:** requires `title`, `snippet` and `category`; `source` is optional.
+- **Uploads:** parsed from a temporary copy, which is then deleted. The original file is not kept.
+- **Chunks:** long text is split by characters (`MAX_INGESTED_SNIPPET_CHARS`, 5,000 by default) with an overlap of up to 150 characters. Each chunk stores its owner, visibility, page, file name and a stable ID.
+- **Embeddings:** requested in batches and validated for count, dimension and values. If they fail, documents are still written in text-only mode, reported through `warnings` and `embedded_count`.
 
-Upserts do not double-count `matched_count` and `modified_count`. Identical reingestion can preserve an existing vector if the provider fails; `embedded_count` describes vectors prepared for this request, not a database recount. Index diagnostics inspect persisted data.
+A successful ingestion means that MongoDB accepted the write. Atlas indexes synchronize later.
 
-There is no response cache. Ingestion no longer depends on Redis to increment a cache version. Redis remains responsible for authentication and conversation history/reset.
+## Who can see a document
 
-## Parallel retrieval shared by chat and benchmark
+| Setting | Local default | Default elsewhere |
+|---|---|---|
+| `DOCUMENT_SCOPE_MODE` | `shared` | `owner` |
+| `DOCUMENT_DEFAULT_VISIBILITY` | `shared` | `private` |
 
-`HybridRetrieverAgent.run_parallel` starts text and vector retrieval together. Each branch has its own state and receives the same query and owner. After both finish, RRF combines the results; reranking and compression follow.
+In `shared` mode **every signed-in user can search every document**, including private ones. In `owner` mode a user sees their own documents and those marked `shared`. `APP_ENV=development`, `local` and `test` count as local. Set both values explicitly before opening a local setup to other people.
+
+## Retrieval
+
+Text and vector searches run in parallel with the same query and owner.
 
 ```mermaid
 flowchart LR
@@ -24,27 +35,30 @@ flowchart LR
     T --> F[RRF fusion and deduplication]
     V --> F
     F --> R[Reranking]
-    R --> C[Excerpt compression]
+    R --> C[Excerpt selection]
 ```
 
-`retrieval_status` is `ok`, `degraded` if one branch fails, or `unavailable` if both fail. Empty lists without errors remain a technical success. Hits from an available branch are retained. Errors expose their type, not raw provider text. Cancellation stops both asynchronous waits; an already running PyMongo thread may finish later.
+1. **Text:** Atlas Search over title, snippet and category, at most five hits.
+2. **Vector:** in `owner` mode, access filters are applied before the nearest neighbors are selected.
+3. **Fusion:** Reciprocal Rank Fusion (RRF) combines the two rankings and keeps at most eight results. A document gets one vote per branch.
+4. **Reranking:** by shared words, plus cosine similarity when `SEMANTIC_RERANKER_ENABLED=true`. At most `MAX_RAG_DOCUMENTS` remain.
+5. **Excerpt selection:** keeps the sentences sharing the most words with the query, wherever they are in the chunk. Position only breaks ties. Text without punctuation is split so that it can be selected too.
 
-`retrieval_latency_ms` reports `search`, `vector_search`, `parallel_search` (actual combined wall time) and `hybrid_fusion`. Do not sum branch durations to obtain parallel latency. One documentary tool call still counts as one agent search, even though it runs two retrieval branches.
+`retrieval_status` is `ok`, `degraded` when one branch fails, or `unavailable` when both fail. Results from the working branch are kept. `retrieval_latency_ms.parallel_search` is the real combined time; do not add up the branch durations.
 
-`RetrievalPipeline` assembles four components:
+These steps make no generation call. Query embeddings are separate network calls and count toward the daily provider limit.
 
-1. **Text retrieval:** Atlas Search over title, snippet and category, at most five hits, access filters applied.
-2. **Hybrid retrieval:** vector search with owner/shared prefilter, RRF fusion and at most eight results. A document receives at most one vote per branch. `vector_error` distinguishes an outage from no hits.
-3. **Reranking:** lexical ranking, optionally enriched by cosine similarity when `SEMANTIC_RERANKER_ENABLED=true`. Stored embeddings are reused; incompatible dimensions trigger lexical fallback. Final selection is bounded by `MAX_RAG_DOCUMENTS`.
-4. **Compression:** local extractive selection under `MAX_RAG_CONTEXT_CHARS`. Preserved labels identify the evidence available to generation and validation.
+## From evidence to answer
 
-There is no online CRAG grader. These four technical components do not generate LLM answers; embeddings remain separate network calls.
+A document search returns excerpts of at most 500 characters. `read` and `compare` fetch full chunks after checking access again. Before writing, every source is reduced around the user's question and the researchers' search queries, so that all sources fit in `MAX_RAG_CONTEXT_CHARS`. The writer sees only these excerpts, and the numbered sources refer to exactly the same text.
 
-## Generation, collaboration and validation
+Local checks then require at least one citation and reject unknown labels. `[1]`, `[1, 2]` and `[n2, n4]` are accepted. `CITATION_SUPPORT_REQUIRED=true` also requires shared words between the answer and its sources. Failures are reported as `citations_missing`, `citations_invalid` or `citations_unsupported`. These checks do not prove that a claim is true.
 
-The planner provides an objective and subquestions. The researcher sees the question, history, plan, observations and selected passages. It can search, read a discovered fragment, draft an answer, clarify or abstain. The synthesizer writes from that evidence; the verifier may request additional research or a writing correction. The team permits one return, at most four searches, six tools and thirteen LLM calls overall. The simple `baseline` retains at most one generation call.
+## Web search
 
-Citation checks validate presence and range with optional lexical support controlled by `CITATION_SUPPORT_REQUIRED`. They do not establish semantic entailment or assign a truth score. Local validation failure causes abstention without regeneration. Arithmetic and inventory tools do not use the generator.
+`rechercher_web` calls Tavily and needs `TAVILY_API_KEY`. It runs in `web` and `mixed` modes. In `auto` mode the autonomous agent decides. The specialist strategy uses it only when the question contains words such as "web", "internet" or "online", unless `AGENT_LLM_PLANNING=true`.
+
+Recent-news questions use Tavily's news topic with a one-week window (one day for "today", one month when requested). Questions containing a year are not restricted. Web results are never stored in MongoDB.
 
 ## Indexes and migration
 
@@ -54,16 +68,19 @@ cd backend
 .venv/bin/python -m app.evaluation.index_health --vector-definition
 ```
 
-The vector index must declare `embedding` with the correct dimension and `owner_id`/`visibility` as filter fields for owner mode. Documents and queries must use the same embedding model. See the [MongoDB Vector Search stage](https://www.mongodb.com/docs/vector-search/query/aggregation-stages/vector-search-stage/).
+The first command is a read-only check; the second prints the expected vector index. The index must declare `embedding` with the dimension in `EMBEDDING_DIMENSIONS`, and `owner_id` and `visibility` as filter fields. Documents and queries must use the same embedding model. See the [MongoDB documentation](https://www.mongodb.com/docs/vector-search/query/aggregation-stages/vector-search-stage/).
 
-Graph changes do not change storage identities. The earlier ID migration remains separate: read [AUDIT_2026-09-10.md](AUDIT_2026-09-10.md) before reingesting an existing corpus.
+Reingesting changed files or changing chunk settings does not remove old chunks. To migrate safely:
 
-## Web search
-
-`rechercher_web` uses Tavily in automatic mode with `TAVILY_API_KEY`. It shares the two-search-per-pass budget with documentary retrieval, allowing at most four searches when correction is used. URLs become evidence for synthesis and verification. Documents-only mode blocks this tool. Web results are not ingested into MongoDB or reread through the MongoDB passage tool.
+1. Create a new collection with both indexes.
+2. Ingest the original files from the correct owner accounts.
+3. Wait for the indexes, then compare counts and evaluation results.
+4. Switch `MONGODB_COLLECTION` and keep the old collection for rollback.
 
 ## Current limitations
 
-No OCR or robust reconstruction of PDF tables and columns. Chunking is character-based, not token-based. The default embedding model and some lexical heuristics favor English. The researcher can reformulate using history, but conversational resolution quality still needs evaluation. Candidate limits and thresholds require calibration on business data. Changed file versions do not automatically remove older fragments.
-
-Semantic reranking and experimental components must be evaluated against the same text/hybrid reference path. Their presence does not guarantee better answers. Local tests cover concurrent start, identical fusion, outages, cancellation and owner isolation; provider-backed quality remains a separate evaluation.
+- No OCR and no reliable reconstruction of PDF tables or columns.
+- Chunks can exceed the 512-token input of `bge-small-en-v1.5`, so the vector may not represent the end of a chunk.
+- This embedding model targets English, and word matching splits accented words. French retrieval is weaker.
+- A new version of a file is added next to the old one, and a single document cannot be deleted.
+- With the specialist strategy, researchers do not see the conversation history, so a follow-up question must be understandable on its own.

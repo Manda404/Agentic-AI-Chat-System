@@ -2,14 +2,17 @@
 
 import json
 import asyncio
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Type, TypeVar
 from enum import Enum
 from openai import AsyncOpenAI
 from app.prompts import LLMPrompts
 from app.config.settings import settings
+from app.services.provider_budget import ProviderBudgetError, reserve_provider_call
+from app.services.trace_store import record_model_call
 from app.logger import logger
-from app.models.chat_models import CorrectiveRAGReview, CriticReview, PlannerDecision, SafetyReview
+from app.models.chat_models import SafetyReview
 from pydantic import BaseModel, ValidationError
 
 if settings.langfuse_enabled:
@@ -39,6 +42,8 @@ TModel = TypeVar("TModel", bound=BaseModel)
 def generation_failure_reason(exc: Exception) -> str:
     """Classify billing failures without exposing provider response bodies."""
     from openai import APIStatusError
+    if isinstance(exc, ProviderBudgetError):
+        return exc.reason
     if isinstance(exc, APIStatusError) and exc.status_code == 402:
         if 'depleted your monthly included credits' in str(exc.body).lower():
             return 'llm_credits_exhausted'
@@ -133,11 +138,15 @@ class LLMService:
         elif not model:
             model = self.get_model_for_capability(ModelCapability.QUESTION_ANSWERING)
 
-        logger.bind(model=model, temperature=temperature, max_tokens=max_tokens).info(
-            "Generating with HuggingFace Router"
-        )
+        max_tokens = min(max_tokens, settings.llm_max_output_tokens)
+        started, usage, ok = time.perf_counter(), None, False
         
         try:
+          if settings.llm_provider != 'ollama':
+              await reserve_provider_call()
+          logger.bind(model=model, temperature=temperature, max_tokens=max_tokens).info(
+              "Generating with configured provider"
+          )
           completion = await self.client.chat.completions.create(
                 model=model,
                 messages=[
@@ -150,11 +159,17 @@ class LLMService:
                 temperature=temperature,
           )
           
+          usage = getattr(completion, 'usage', None)
           response = completion.choices[0].message.content or ""
+          ok = True
           self.last_call_status = 'online'
           self.last_call_reason = None
           self.last_call_at = datetime.now(timezone.utc).isoformat()
           logger.info(f"Generated {len(response)} characters")
+          if usage is not None:
+              logger.bind(model=model, prompt_tokens=usage.prompt_tokens,
+                          completion_tokens=usage.completion_tokens,
+                          total_tokens=usage.total_tokens).info("LLM token usage")
             
           return response
         except Exception as e:
@@ -163,6 +178,8 @@ class LLMService:
             self.last_call_at = datetime.now(timezone.utc).isoformat()
             logger.error(f"Error generating with HuggingFace Router: {e}")
             raise
+        finally:
+            record_model_call(started, usage, ok)
         
     async def summarize(self,text:str,context:str="") -> str:
         """Summarize text using the configured model"""
@@ -216,75 +233,6 @@ class LLMService:
             max_tokens=1024,
             temperature=0.2,
         )
-
-    async def documentary_step(self, question, history, passages, observations, budget):
-        """Generate one action or answer per call and validate it before execution."""
-        from app.models.documentary_models import DocumentaryAction
-        from app.prompts.documentary_prompt import documentary_prompt
-
-        raw = await self.generate(
-            prompt=documentary_prompt(question, history, passages, observations, budget),
-            capability=ModelCapability.QUESTION_ANSWERING,
-            max_tokens=1800,
-            temperature=0.0,
-        )
-        return DocumentaryAction.model_validate_json(raw)
-
-    async def plan(
-        self,
-        user_message: str,
-        conversation_history: str = "",
-    ) -> PlannerDecision:
-        """Generate a validated JSON plan for the experimental workflow."""
-        prompt = LLMPrompts.planner(
-            user_message=user_message,
-            conversation_history=conversation_history,
-        )
-        raw = await self.generate(
-            prompt=prompt,
-            capability=ModelCapability.REASONING,
-            max_tokens=700,
-            temperature=0.0,
-        )
-        return self._parse_json_model(raw, PlannerDecision)
-
-    async def critic_review(
-        self,
-        user_message: str,
-        draft_answer: str,
-        sources: str = "",
-    ) -> CriticReview:
-        """Assess a candidate answer using a validated JSON schema."""
-        prompt = LLMPrompts.critic_review(
-            user_message=user_message,
-            draft_answer=draft_answer,
-            sources=sources,
-        )
-        raw = await self.generate(
-            prompt=prompt,
-            capability=ModelCapability.REASONING,
-            max_tokens=700,
-            temperature=0.0,
-        )
-        return self._parse_json_model(raw, CriticReview)
-
-    async def corrective_rag_review(
-        self,
-        user_message: str,
-        documents: str,
-    ) -> CorrectiveRAGReview:
-        """Assess retrieved documents and propose a query correction when needed."""
-        prompt = LLMPrompts.corrective_rag_review(
-            user_message=user_message,
-            documents=documents,
-        )
-        raw = await self.generate(
-            prompt=prompt,
-            capability=ModelCapability.REASONING,
-            max_tokens=900,
-            temperature=0.0,
-        )
-        return self._parse_json_model(raw, CorrectiveRAGReview)
 
     async def safety_review(self, answer: str) -> SafetyReview:
         """Review an answer using the JSON safety contract."""

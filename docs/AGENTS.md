@@ -1,38 +1,46 @@
-# Agents and LangGraph components
+# Agents and technical components
 
-The current Hugging Face workflow uses four agents: planning → research → synthesis → verification, followed by local checks. The researcher supplies evidence and a draft; the synthesizer can abstain or request evidence; the verifier can reject or request a correction. One correction is allowed, with an overall ceiling of 13 LLM calls and 90 seconds by default. See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md).
+Current runtime: CHAT_STRATEGY=autonomous. See [ARCHITECTURE_AGENT.md](ARCHITECTURE_AGENT.md)
+for contracts and [../README.md](../README.md) for settings.
 
-## Outer graph and collaborative subgraph
+- AutonomousAgent: chooses each step of the autonomous loop; never writes the answer.
 
-| Outer node | Responsibility |
-|---|---|
-| `route` | Local routing according to the question and explicit mode |
-| `documentary` | Run the four-node team subgraph: `planner`, `researcher`, `synthesizer`, `verifier` |
-| `answer` | Direct greeting, calculation, inventory, general-answer or text-transformation paths |
-| `validate` | Independent draft and citation checks |
-| `finalize` | Publication or abstention, followed by secret filtering |
+Used by the team strategy, with one Researcher (the autonomous loop) per sub-question and the writer:
 
-The documentary path is `route → documentary → validate → finalize`. Five outer graph nodes do not mean five sequential LLM calls. Each research pass is limited to two searches, three tools and four LLM calls; one team-wide correction is allowed. The global timeout does not reset for correction.
+- ResearchLeadAgent: splits the question, chooses the source of each part, or asks for a clarification.
+- EvidenceJudgeAgent: decides whether each part is proven, incomplete or contradictory.
+- AnswerEvaluatorAgent: checks every sentence of the answer; never rewrites it.
 
-`PlanningAgent`, `SynthesisAgent` and `VerificationAgent` are defined in `agents/documentary_team.py`. `DocumentaryAgent` is defined in `agents/documentary_agent.py`. The team has conditional returns to research or synthesis, and exposes work messages through `evaluation.collaboration` in the frontend.
+Used by the specialist strategy (the writer and verifier serve both):
 
-## Tools and technical components
+- SourcePlanningAgent: explicit/local source routing, optional LLM planning.
+- DocumentaryResearchAgent: document evidence only, with search/read/compare tools.
+- WebResearchAgent: public evidence only, through Tavily; no documentary tools.
+- WriterAgent: sole final-answer generator, consumes evidence and writes citations.
+  Receives structured evidence and an explicit allowlist of numeric citations.
+  Researcher and writer prompts include the current UTC date. The writer locally
+  normalizes `[n2, n4]` to `[2][4]` before ordinary citation validation.
+- EvidenceVerificationAgent: semantic review, optional in specialist and always on in autonomous; never rewrites the answer.
 
-`DocumentaryTools` exposes `rechercher(query)`, `lire_passage(passage_id)` and optional `rechercher_web(query)`. The server supplies access scope and rejects undiscovered passage IDs. The original tool names are compatibility identifiers.
+EvidenceResearchAgent shares the bounded tool-loop implementation; it is not an
+additional role. EvidencePreparation, retrieval, citation validation, redaction,
+routing and budgeting are technical components rather than autonomous agents.
+RAGAgent serves only the baseline strategy, the one-generation reference.
 
-`RetrievalPipeline` assembles `SearchAgent`, `HybridRetrieverAgent`, `RerankerAgent` and `ContextCompressionAgent`. These are technical components, not additional autonomous agents. Text and vector retrieval run in parallel, then fuse through RRF. A shared query and owner scope apply to both branches; errors and branch/parallel durations are observable. See [RAG_SYSTEM.md](RAG_SYSTEM.md).
+Researchers use ResearchDecision: search/read/compare/finish with discovered IDs.
+An invalid decision stops the worker: previously collected authorized evidence is
+handed to the writer, with a recovery diagnostic and no model retry. Without
+evidence it abstains. Tool permission failures still abort; rejected actions and
+their generated text are never executed or used as evidence.
+They cannot return an answer. Every specialist generation goes through AgentBudget, with
+six calls per request by default, including optional stages. Each source worker
+gets at most two decisions; the writer and optional reviewer have reserved calls.
+Default optional LLM planning/review are off to protect free-tier credits.
 
-`SummaryAgent` handles supplied-text transformations and general answers. `ToolExecutorAgent` handles arithmetic and document inventory. `CitationValidatorAgent`, `CriticAgent`, `FinalAnswerAgent` and `SafetyGuardAgent` provide local validation, publication and filtering.
-
-For a grounded answer, `GraphState.selected_documents` contains exactly the excerpts from the last research context. Labels belong to that context. Citation checks do not prove factual accuracy: `critic_score=null` and `factuality_evaluated=false` remain explicit. Answer status is `answered`, `clarification_requested` or `abstained`.
-
-Tavily is available in automatic mode when `TAVILY_API_KEY` is set. It shares the two-search-per-pass budget, with four searches overall when correction is used. Web URLs enter synthesis and verification evidence. Documents-only mode blocks web access in code.
-
-## Reference strategies and experiments
-
-`ChatWorkflow(strategy="baseline")` retains `route → retrieve → answer → validate → finalize`, with at most one generation call through `RAGAgent`. `strategy="agent"` retains the researcher-only variant for comparison.
-
-`evaluation/experimental/` contains the historical `LLMPlannerAgent`, `CorrectiveRAGAgent` and `LLMCriticAgent`. They are neither imported nor instantiated by the HTTP workflow. The current planner is `PlanningAgent`.
+All state, evidence and counters are request-local. Tool permissions are enforced
+by code; web prompts never receive private snippets or prior conversation history.
+Explicit web-only mode bypasses document retrieval. Mixed evidence preserves source
+types and shows missing-source diagnostics. Local checks cannot prove factual truth.
 
 ## Changing the workflow
 

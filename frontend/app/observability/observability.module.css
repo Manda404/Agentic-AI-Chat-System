@@ -1,0 +1,46 @@
+.page { min-height: 100vh; padding: 20px; background: var(--bg-page); color: var(--text-secondary); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+.frame { max-width: 1280px; margin: 0 auto; display: grid; gap: 14px; }
+.header, .headerActions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.header h1 { margin: 0; font-size: 20px; color: var(--text-primary); }
+.control { min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-muted-strong); border-radius: 10px; background: var(--surface-control); color: var(--text-secondary); font: inherit; text-decoration: none; cursor: pointer; }
+.control:focus-visible, .row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.panel { min-width: 0; padding: 16px; border: 1px solid var(--border-muted); border-radius: 14px; background: var(--surface-card); }
+.panel h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.tile span { color: var(--text-tertiary); }
+.tile strong { display: block; font-size: 24px; color: var(--text-primary); }
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 14px; }
+.scroll { overflow-x: auto; }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 10px; margin: 0; padding: 0; list-style: none; }
+.column { display: flex; align-items: center; gap: 10px; }
+.steps { display: grid; gap: 8px; }
+.step { min-width: 150px; padding: 8px 12px; border: 1px solid var(--border-muted-strong); border-radius: 10px; background: var(--surface-control); }
+.step strong { display: flex; align-items: center; gap: 6px; color: var(--text-primary); }
+.muted { color: var(--text-tertiary); }
+.good { color: var(--accent); flex: none; }
+.bad { color: var(--status-danger); flex: none; }
+.bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 10px 12px; align-items: center; margin: 0; }
+.bars dt, .bars dd { margin: 0; }
+.bar { height: 10px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--accent-strong); }
+.checks { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.checks li { display: flex; align-items: center; gap: 8px; }
+.checks strong { margin-left: auto; color: var(--text-primary); }
+.table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+.table th { text-align: left; font-weight: 500; color: var(--text-tertiary); }
+.table th, .table td { padding: 8px 24px 8px 0; border-bottom: 1px solid var(--border-muted-soft); }
+.table .number { text-align: right; font-variant-numeric: tabular-nums; }
+.row button { padding: 4px 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.row[data-selected="true"] { background: var(--accent-glow-soft); }
+.status { display: inline-flex; vertical-align: middle; align-items: center; gap: 6px; }
+.check { cursor: pointer; }
+.check input { accent-color: var(--accent-strong); }
+.chart { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; }
+.yAxis { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; color: var(--text-tertiary); font-size: 11px; line-height: 1; }
+.plot { position: relative; height: 180px; border-bottom: 1px solid var(--border-muted-strong); background: linear-gradient(var(--border-muted-soft) 1px, transparent 1px) 0 0 / 100% 50%; }
+.plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.plot path { fill: none; stroke: var(--accent-strong); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--accent-strong); box-shadow: 0 0 0 2px var(--bg-page); pointer-events: none; }
+.hit { position: absolute; top: 0; height: 100%; padding: 0; border: 0; background: none; cursor: default; }
+.hit:hover, .hit:focus-visible { background: var(--accent-glow-soft); outline: 1px solid var(--border-accent); }
+.tooltip { position: absolute; top: 6px; z-index: 1; padding: 8px 10px; border: 1px solid var(--border-muted-strong); border-radius: 8px; background: var(--bg-page); color: var(--text-primary); white-space: nowrap; pointer-events: none; }
+.xAxis { grid-column: 2; display: flex; justify-content: space-between; color: var(--text-tertiary); font-size: 11px; }

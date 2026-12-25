@@ -10,6 +10,10 @@ from app.workflows.chat_workflow import ChatWorkflow
 from app.workflows.routing import select_route
 
 
+def passage(key='p1', text='La politique autorise deux jours de télétravail.'):
+    return SearchResult(document_id=key, title='Politique', snippet=text, source='test', file_name='rh.pdf', page_number=2, score=1)
+
+
 class FakeSearchService:
     index_name = 'test-index'
     collection = None
@@ -44,9 +48,6 @@ class LangGraphWorkflowTests(unittest.IsolatedAsyncioTestCase):
         llm = SimpleNamespace(
             grounded_answer=AsyncMock(return_value='LangGraph orchestrates workflows [1].'),
             summarize=AsyncMock(return_value='A general answer.'),
-            plan=AsyncMock(side_effect=AssertionError('No online LLM planner')),
-            critic_review=AsyncMock(side_effect=AssertionError('No online LLM critic')),
-            corrective_rag_review=AsyncMock(side_effect=AssertionError('No online CRAG')),
         )
         workflow = ChatWorkflow(memory_service=FakeMemoryService(), search_service=FakeSearchService(),
                                 llm_service=llm, embedding_service=SimpleNamespace(), strategy="baseline")
@@ -72,8 +73,6 @@ class LangGraphWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.evaluation['answer']['status'], 'answered')
         self.assertEqual(response.plan, ['route', 'retrieve', 'answer', 'validate', 'finalize'])
         self.assertEqual(workflow.llm_service.grounded_answer.await_count, 1)
-        for name in ('plan', 'critic_review', 'corrective_rag_review'):
-            getattr(workflow.llm_service, name).assert_not_awaited()
         self.assertEqual(workflow.search_service.search_calls, [('Comment fonctionne LangGraph ?', 'alice')])
         self.assertIn('Sources:', response.answer)
         self.assertIn('citation_validator', response.agents_used)

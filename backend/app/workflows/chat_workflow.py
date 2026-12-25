@@ -1,4 +1,5 @@
-"""Bounded chat graph with a collaborative documentary team and direct routes. Redis holds conversation history; LangGraph controls execution and correction budgets."""
+"""Bounded chat graph with team, autonomous or specialist research, a simple baseline and direct routes. Redis holds conversation history; LangGraph controls execution and correction budgets."""
+import asyncio
 import time
 import uuid
 from typing import Optional
@@ -6,8 +7,6 @@ from typing import Optional
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.citation_validator_agent import CitationValidatorAgent
-from app.agents.documentary_agent import DocumentaryAgent
-from app.agents.documentary_team import DocumentaryTeam
 from app.tools.documentary_tools import DocumentaryTools
 from app.agents.critic_agent import CriticAgent
 from app.agents.final_answer_agent import FinalAnswerAgent
@@ -20,29 +19,38 @@ from app.logger import clear_log_context, logger, set_log_context
 from app.memory.redis_memory import RedisMemoryService
 from app.models.chat_models import AgentResult, ChatRequest, ChatResponse
 from app.services.embedding_service import HuggingFaceEmbeddingService
-from app.services.llm_service import LLMService
+from app.services.llm_service import LLMService, generation_failure_reason
 from app.services.retrieval_pipeline import RetrievalPipeline
 from app.services.search_service import SearchService
 from app.state import GraphState
 from app.state.graph_state import GraphStateDict
 from app.tools import CalculatorTool, CitationValidatorTool, DocumentListTool
 from app.workflows.routing import route_request
+from app.services.progress import report_progress
+from app.services.trace_store import build_trace, model_calls
+from app.workflows.autonomous_workflow import AutonomousWorkflow
+from app.workflows.specialist_workflow import SpecialistWorkflow
+from app.workflows.team_workflow import TeamWorkflow
 
 
 class ChatWorkflow:
-    """A bounded documentary team with two reference strategies for evaluation."""
+    """The team, autonomous or specialist workflow, plus a one-generation baseline for evaluation."""
 
-    def __init__(self, memory_service=None, search_service=None, llm_service=None, embedding_service=None, strategy="multi_agent"):
-        if strategy not in {"multi_agent", "agent", "baseline"}:
+    def __init__(self, memory_service=None, search_service=None, llm_service=None, embedding_service=None, strategy=None, trace_store=None):
+        strategy = settings.chat_strategy if strategy is None else strategy
+        if strategy not in {"baseline", "specialist", "autonomous", "team"}:
             raise ValueError("Unknown documentary strategy.")
         self.strategy = strategy
+        self.trace_store = trace_store
         self.memory_service = memory_service or RedisMemoryService(settings.redis_url, settings.redis_ttl_seconds)
         self.search_service = search_service or SearchService()
         self.llm_service = llm_service or LLMService()
         self.embedding_service = embedding_service or HuggingFaceEmbeddingService()
         self.retrieval = RetrievalPipeline(self.search_service, self.embedding_service)
-        self.documentary_agent = DocumentaryAgent(self.llm_service, DocumentaryTools(self.retrieval, self.search_service))
-        self.documentary_team = DocumentaryTeam(self.documentary_agent, self.llm_service)
+        tools = DocumentaryTools(self.retrieval, self.search_service)
+        self.specialist_workflow = SpecialistWorkflow(self.llm_service, tools)
+        self.autonomous_workflow = AutonomousWorkflow(self.llm_service, tools)
+        self.team_workflow = TeamWorkflow(self.llm_service, tools)
         self.rag_agent = RAGAgent(self.llm_service)
         self.summary_agent = SummaryAgent(self.llm_service)
         self.tool_executor = ToolExecutorAgent(CalculatorTool(), DocumentListTool(self.search_service))
@@ -70,10 +78,8 @@ class ChatWorkflow:
         return graph.compile()
 
     async def _documentary(self, state):
-        if self.strategy == 'multi_agent':
-            await self.documentary_team.run(state)
-        else:
-            state.record_result(await self.documentary_agent.run(state))
+        workflow = {'team': self.team_workflow, 'autonomous': self.autonomous_workflow}.get(self.strategy, self.specialist_workflow)
+        await workflow.run(state)
 
     def _node(self, name, handler):
         async def node(payload):
@@ -88,9 +94,17 @@ class ChatWorkflow:
         state.record_result(route_request(state))
 
     async def _retrieve(self, state):
+        if state.metadata.get('request_mode') in {'web', 'mixed'}:
+            await self.specialist_workflow.run(state)
+            state.metadata['_specialist_completed'] = True
+            return
+        report_progress('research', 'Searching document passages…')
         await self.retrieval.run(state)
 
     async def _answer(self, state):
+        if state.metadata.get('_specialist_completed'):
+            return
+        report_progress('answer', 'Preparing the answer…')
         if state.route == 'greeting':
             state.draft_answer = 'Hello! I can search your documents and answer with sources, or perform a calculation.'
             result = AgentResult(agent='greeting', output=state.draft_answer)
@@ -105,8 +119,8 @@ class ChatWorkflow:
                 logger.bind(component='generation', error_type=type(exc).__name__).warning('Generation unavailable.')
                 state.draft_answer = ''
                 result = AgentResult(agent='rag' if state.route == 'rag' else 'summary', output='Generation unavailable.',
-                                     metadata={'fallback': True, 'reason': 'llm_unavailable'})
-            if result.metadata.get('reason') in {'no_documents', 'llm_unavailable'}:
+                                     metadata={'fallback': True, 'reason': generation_failure_reason(exc)})
+            if result.metadata.get('reason'):
                 reason = result.metadata['reason']
                 if reason == 'no_documents' and state.retrieval_metrics.get('search_error') and state.retrieval_metrics.get('vector_error'):
                     reason = 'retrieval_unavailable'
@@ -114,11 +128,13 @@ class ChatWorkflow:
         state.record_result(result)
 
     async def _validate(self, state):
+        report_progress('validation', 'Running final answer checks…')
         if state.route == 'rag' and not state.metadata.get('clarification_requested'):
             state.record_result(await self.citation_validator.run(state))
         state.record_result(await self.validator.run(state))
 
     async def _finalize(self, state):
+        report_progress('finalizing', 'Finalizing the response…')
         state.record_result(await self.finalizer.run(state))
         # Always apply the local filter to the text that will be published.
         state.record_result(await self.safety_guard.run(state))
@@ -126,6 +142,8 @@ class ChatWorkflow:
     async def run(self, request: ChatRequest, user_id: Optional[str] = None) -> ChatResponse:
         conversation_id = request.conversation_id or str(uuid.uuid4())
         set_log_context(thread_id=conversation_id, agent_type='workflow')
+        state, started, calls = None, time.perf_counter(), []
+        model_calls.set(calls)
         try:
             if len(request.message) > settings.max_user_message_chars:
                 return ChatResponse(conversation_id=conversation_id, route='safety',
@@ -137,8 +155,8 @@ class ChatWorkflow:
             state = GraphState(conversation_id=conversation_id, user_message=request.message,
                                conversation_context=context, transaction_id=conversation_id,
                                metadata={'user_id': user_id, 'request_mode': request.mode},
-                               evaluation={'architecture': {'multi_agent': 'multi_agent', 'agent': 'documentary_agent', 'baseline': 'bounded_rag'}[self.strategy],
-                                           'llm_calls': 0, 'llm_call_budget': {'multi_agent': DocumentaryTeam.MAX_LLM_CALLS, 'agent': 4, 'baseline': 1}[self.strategy]})
+                               evaluation={'architecture': {'baseline': 'bounded_rag', 'specialist': 'specialist', 'autonomous': 'autonomous', 'team': 'team'}[self.strategy],
+                                           'llm_calls': 0, 'llm_call_budget': {'baseline': 1, 'specialist': settings.agent_max_llm_calls, 'autonomous': settings.autonomous_max_llm_calls, 'team': settings.team_max_llm_calls}[self.strategy]})
             await self.memory_service.append_message(conversation_id, 'user', request.message, owner_id=user_id)
             state = GraphState.from_mapping(await self.graph.ainvoke(state.to_dict()))
             answer = state.final_answer or 'I cannot produce a reliable answer to this request.'
@@ -153,4 +171,6 @@ class ChatWorkflow:
                 evaluation=state.evaluation, trace_id=conversation_id,
             )
         finally:
+            if self.trace_store and state:
+                await asyncio.to_thread(self.trace_store.save, build_trace(state, self.strategy, started, calls))
             clear_log_context()

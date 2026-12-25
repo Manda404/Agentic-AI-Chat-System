@@ -13,7 +13,7 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     """Request body for POST /api/v1/chat."""
     message: str = Field(min_length=1)
-    mode: Literal["auto", "documents", "general"] = "auto"
+    mode: Literal["auto", "documents", "general", "web", "mixed"] = "auto"
     conversation_id: Optional[str] = None
     history: List[ChatMessage] = Field(default_factory=list)
 
@@ -38,66 +38,10 @@ class AgentResult(BaseModel):
 class ToolResult(BaseModel):
     """Typed result of a tool authorized by the workflow."""
 
-    tool: Literal["calculator", "document_list", "citation_validator", "rechercher", "rechercher_web", "lire_passage"]
+    tool: Literal["calculator", "document_list", "citation_validator", "rechercher", "rechercher_web", "lire_passage", "comparer_passages", "evidence_check"]
     output: str
     success: bool = True
     metadata: Dict[str, Any] = Field(default_factory=dict)
-
-
-class PlannerDecision(BaseModel):
-    """Structured plan from the experimental planner or its deterministic fallback."""
-
-    intent: Literal[
-        "greeting",
-        "direct_answer",
-        "document_qa",
-        "summarization",
-        "analysis",
-        "correction",
-        "planning",
-        "calculation",
-        "document_list",
-        "unknown",
-    ] = "unknown"
-    requires_retrieval: bool = False
-    requires_rag: bool = False
-    requires_critic: bool = True
-    requires_safety: bool = True
-    steps: List[str] = Field(default_factory=list)
-    tools: List[str] = Field(default_factory=list)
-    reason: str = "Fallback deterministic plan."
-
-
-class CriticReview(BaseModel):
-    """Structured assessment of a candidate answer."""
-
-    passed: bool = False
-    score: float = Field(default=0.0, ge=0.0, le=1.0)
-    groundedness_score: float = Field(default=0.0, ge=0.0, le=1.0)
-    relevance_score: float = Field(default=0.0, ge=0.0, le=1.0)
-    clarity_score: float = Field(default=0.0, ge=0.0, le=1.0)
-    issues: List[str] = Field(default_factory=list)
-    recommendation: Literal["accept", "revise", "retrieve_more", "fallback"] = "fallback"
-    feedback: str = "No critic review available."
-
-
-class CorrectiveRAGDocumentGrade(BaseModel):
-    """CRAG assessment of one candidate document before generation."""
-
-    label: str
-    verdict: Literal["relevant", "ambiguous", "irrelevant"] = "irrelevant"
-    relevance_score: float = Field(default=0.0, ge=0.0, le=1.0)
-    reason: str = "No relevance evidence found."
-
-
-class CorrectiveRAGReview(BaseModel):
-    """Structured CRAG decision about retrieved context."""
-
-    decision: Literal["accept", "rewrite", "fallback"] = "fallback"
-    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
-    rewritten_query: Optional[str] = None
-    grades: List[CorrectiveRAGDocumentGrade] = Field(default_factory=list)
-    feedback: str = "No corrective retrieval review available."
 
 
 class SafetyReview(BaseModel):

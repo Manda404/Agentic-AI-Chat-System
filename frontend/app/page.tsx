@@ -7,7 +7,9 @@ import type {
   KeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { readChatStream, type ProgressEvent } from "./chat-stream";
 import {
   Bot,
   MessageSquare,
@@ -43,7 +45,7 @@ type AgentResult = {
 };
 
 type ToolResult = {
-  tool: "calculator" | "document_list" | "citation_validator" | "rechercher" | "rechercher_web" | "lire_passage";
+  tool: "calculator" | "document_list" | "citation_validator" | "rechercher" | "rechercher_web" | "lire_passage" | "comparer_passages" | "evidence_check";
   output: string;
   success: boolean;
   metadata: Record<string, unknown>;
@@ -91,6 +93,8 @@ type HealthResponse = {
   app: string;
   environment: string;
   llm_provider: string;
+  chat_strategy?: "baseline" | "specialist" | "autonomous" | "team";
+  agent_max_llm_calls?: number;
   llm_status?: "online" | "offline" | "unverified" | "checking";
   llm_checked_at?: string | null;
   llm_failure_reason?: string | null;
@@ -126,19 +130,27 @@ const quickPrompts = [
 
 const WELCOME_MESSAGE = `Hello, I am the Agentic RAG Platform assistant.
 
-Project goal:
-- turn internal documents into reliable, source-backed answers;
-- combine document search, hybrid retrieval, and local citation checks;
-- expose the processing steps through sources, traces, and retrieval metrics.
+How I work:
+- I search your documents or the web, and search again when evidence is missing;
+- I answer with citations, so you can check every source;
+- I say so when the evidence is not sufficient, instead of guessing.
 
-Built by Manda Surel to demonstrate a document assistant with a bounded RAG workflow.`;
+The activity panel shows what each agent did. Built by Manda Surel.`;
+
+// Only what every agent strategy does; the optional roles are visible in the activity panel.
+const HOW_IT_WORKS = [
+  ["Decide", "Agents choose the source and the search words for your question."],
+  ["Research", "They read the passages found and search again if something is missing."],
+  ["Write", "One agent writes the answer from those passages, with citations."],
+  ["Check", "Without valid citations or enough evidence, the answer is withheld."],
+];
 
 const MAX_ACTIVITY_LOGS = 100;
 
 export default function Home() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [input, setInput] = useState("");
-  const [answerMode, setAnswerMode] = useState<"auto" | "documents" | "general">("auto");
+  const [answerMode, setAnswerMode] = useState<"auto" | "documents" | "general" | "web" | "mixed">("auto");
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
@@ -146,13 +158,11 @@ export default function Home() {
     },
   ]);
   const [lastResponse, setLastResponse] = useState<ChatResponse | null>(null);
-  const agentBudget = lastResponse?.evaluation?.documentary_agent as {
-    llm_calls?: number; tool_calls?: number; searches?: number; elapsed_ms?: number;
-  } | undefined;
-  const teamBudget = lastResponse?.evaluation?.documentary_team as { llm_calls?: number; llm_call_budget?: number; corrections?: number; searches?: number; tool_calls?: number } | undefined;
-  const collaboration = (lastResponse?.evaluation?.collaboration ?? []) as Array<{ from: string; to: string; message: string; questions?: string[]; sources?: Array<{ id: string; title: string; source: string }>; correction?: number }>;
+  const collaboration = (lastResponse?.evaluation?.collaboration ?? []) as Array<{ from: string; to: string; message: string }>;
+  const teamTasks = (lastResponse?.evaluation?.team as { tasks?: Array<{ question: string; source: string; status: string }> } | undefined)?.tasks ?? [];
   const answerStatus = (lastResponse?.evaluation?.answer as { status?: string } | undefined)?.status ?? "--";
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<ProgressEvent[]>([]);
 
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [email, setEmail] = useState("");
@@ -170,6 +180,7 @@ export default function Home() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const agentic = ["specialist", "autonomous", "team"].includes(health?.chat_strategy ?? "");
   const [healthLoading, setHealthLoading] = useState(true);
   const [healthError, setHealthError] = useState("");
   const [lastHealthCheck, setLastHealthCheck] = useState("");
@@ -311,12 +322,6 @@ export default function Home() {
   useEffect(() => {
     void fetchHealth("Initial health probe");
   }, []);
-
-  useEffect(() => {
-    if (health?.llm_status !== "checking" && health?.llm_status !== "unverified") return;
-    const timer = window.setTimeout(() => void fetchHealth("Model startup check"), 2000);
-    return () => window.clearTimeout(timer);
-  }, [health]);
 
   const historyPayload = useMemo(
     () =>
@@ -701,7 +706,6 @@ export default function Home() {
         file_name: string;
         file_type: string;
         documents_processed: number;
-        stored_path: string;
         embedded_count?: number;
         warnings?: string[];
       };
@@ -810,10 +814,11 @@ export default function Home() {
     ]);
     setInput("");
     setLoading(true);
+    setProgress([]);
     appendLog("INFO", `Chat request started: ${nextMessage.slice(0, 72)}${nextMessage.length > 72 ? "..." : ""}`);
 
     try {
-      const response = await fetch(`${BACKEND_URL}/api/v1/chat`, {
+      const response = await fetch(`${BACKEND_URL}/api/v1/chat/stream`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -835,7 +840,10 @@ export default function Home() {
         throw new Error(errorText || "Backend request failed.");
       }
 
-      const data: ChatResponse = await response.json();
+      if (!response.body) throw new Error("Streaming is unavailable in this browser.");
+      const data = await readChatStream<ChatResponse>(response.body, (event) => {
+        setProgress((current) => [...current, event].slice(-40));
+      });
       setConversationId(data.conversation_id);
       setLastResponse(data);
       void fetchHealth("Post-chat model status");
@@ -891,7 +899,7 @@ export default function Home() {
   const modelCreditsExhausted = health?.llm_failure_reason === "llm_credits_exhausted";
   const modelBillingRequired = modelCreditsExhausted || health?.llm_failure_reason === "llm_payment_required";
   const modelStatusText = modelBillingRequired ? (modelCreditsExhausted ? "credits exhausted" : "billing required")
-    : modelTone === "neutral" ? (health?.llm_status === "checking" || health?.llm_status === "unverified" ? "checking…" : "unknown") : undefined;
+    : modelTone === "neutral" ? "not checked yet" : undefined;
   const modelNotice = modelBillingRequired
     ? `${health?.llm_provider === "huggingface" ? "Hugging Face" : "The model provider"} ${modelCreditsExhausted ? "reports that your monthly credits are exhausted" : "requires credits or a billing update"}. Add credits to the provider account or configure another provider to resume answers. Your indexed documents are still available.`
     : null;
@@ -1049,7 +1057,7 @@ export default function Home() {
             <div style={authTopBarStyle}>
               <div style={styles.monoBrand}>
                 <Bot size={16} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 6 }} />
-                document RAG
+                Agentic RAG Platform
               </div>
               <div style={cornerMetaStyle}>
                 <span>{clock || "--:--:--"}</span>
@@ -1060,39 +1068,29 @@ export default function Home() {
 
             <div style={authGridStyle}>
               <div style={styles.authIntro}>
-                <div style={styles.sectionKicker}>agentic rag platform</div>
-                <h1 style={authTitleStyle}>documentary RAG</h1>
+                <h1 style={authTitleStyle}>AI agents that search, answer and show their proof</h1>
                 <p style={styles.authText}>
-                  A document assistant built by Manda Surel to turn internal knowledge into reliable, sourced, and usable answers.
+                  Ask a question about your documents or the web. The agents decide what to search, look again when
+                  evidence is missing, and say so when they cannot prove an answer.
                 </p>
+                {modelNotice && <p role="alert" style={{ fontSize: 12, lineHeight: 1.6, margin: 0 }}>{modelNotice}</p>}
 
-                <div style={styles.cornerCard}>
-                  <StatusDot label="backend" tone={backendTone} />
-                  <StatusDot label="redis" tone={redisTone} />
-                  <StatusDot label="mongodb" tone={mongoTone} />
-                  <StatusDot label="model" tone={modelTone} statusText={modelStatusText} />
-                  {modelNotice && <p role="alert" style={{ fontSize: 12, lineHeight: 1.6, margin: "8px 0 0" }}>{modelNotice}</p>}
-                </div>
-
-                <div style={quickInfoGridStyle}>
-                  <InfoMiniCard label="provider" value={health?.llm_provider ?? "unknown"} />
-                  <InfoMiniCard
-                    label="last check"
-                    value={lastHealthCheck || "--:--:--"}
-                  />
-                </div>
+                <ol aria-label="How a question is answered" style={{ ...quickInfoGridStyle, margin: 0, padding: 0, listStyle: "none" }}>
+                  {HOW_IT_WORKS.map(([title, text], index) => (
+                    <li key={title} style={styles.infoMiniCard}>
+                      <strong style={styles.infoMiniValue}>{index + 1}. {title}</strong>
+                      <span style={styles.infoMiniText}>{text}</span>
+                    </li>
+                  ))}
+                </ol>
 
                 <div style={styles.projectBrief}>
                   <div style={styles.projectBriefHeader}>
                     <span style={styles.projectBriefEyebrow}>Created by</span>
                     <strong style={styles.projectBriefAuthor}>Manda Surel</strong>
                   </div>
-                  <p style={styles.projectBriefText}>
-                    A document assistant for querying internal documents,
-                    retrieving relevant passages, and generating reviewed answers
-                    with citations, traces, and retrieval context.
-                  </p>
                   <div style={styles.projectBriefMeta}>
+                    <span>LangGraph</span>
                     <span>FastAPI</span>
                     <span>Next.js</span>
                     <span>MongoDB Atlas</span>
@@ -1442,6 +1440,9 @@ export default function Home() {
                   <FileText size={12} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 4 }} />
                   {lastResponse?.context_messages ?? 0}
                 </span>
+                <Link href="/observability" style={{ ...styles.themeToggle, textDecoration: "none" }}>
+                  <BarChart3 size={12} /> observability
+                </Link>
                 <ThemeToggleButton theme={theme} onToggle={toggleTheme} />
               </div>
             </div>
@@ -1478,12 +1479,23 @@ export default function Home() {
                       style={styles.typingRow}
                       role="status"
                       aria-live="polite"
-                      aria-label="Assistant is thinking"
+                      aria-label="Assistant is working"
                     >
                       <span className="thinking-dot thinking-dot-1" style={styles.typingDot} />
                       <span className="thinking-dot thinking-dot-2" style={styles.typingDot} />
                       <span className="thinking-dot thinking-dot-3" style={styles.typingDot} />
+                      <span>{progress.at(-1)?.message ?? "Connecting…"}</span>
                     </div>
+                    {progress.length > 1 ? (
+                      <details style={{ marginTop: 12 }}>
+                        <summary>Agent activity ({progress.length})</summary>
+                        <ol style={{ margin: "8px 0", paddingLeft: 20 }}>
+                          {progress.map((event, index) => (
+                            <li key={index} style={{ marginTop: 6 }}>{event.message}</li>
+                          ))}
+                        </ol>
+                      </details>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
@@ -1521,11 +1533,14 @@ export default function Home() {
                 <label style={composerHintStyle}>
                   Answer using{" "}
                   <select aria-label="Answer source" value={answerMode} disabled={loading}
-                    onChange={(event) => setAnswerMode(event.target.value as "auto" | "documents" | "general")}>
-                    <option value="auto">Automatic — documents and web</option>
+                    onChange={(event) => setAnswerMode(event.target.value as "auto" | "documents" | "general" | "web" | "mixed")}>
+                    <option value="auto">{agentic ? "Automatic — documents and web" : "Automatic — documents"}</option>
                     <option value="documents">Documents only</option>
+                    {agentic && <option value="web">Web only — public sources</option>}
+                    {agentic && <option value="mixed">Documents and web — compare sources</option>}
                     <option value="general">General knowledge (no document sources)</option>
                   </select>
+                  {agentic && <span> · Up to {health?.agent_max_llm_calls ?? 6} model calls per question</span>}
                 </label>
                 <textarea
                   value={input}
@@ -1679,9 +1694,9 @@ export default function Home() {
                     }
                     style={terminalLineStyle}
                   />
-                  {agentBudget ? <TerminalLine
-                    label={<Clock size={11} />}
-                    value={`Research: ${agentBudget.searches ?? 0}/2 searches, ${agentBudget.tool_calls ?? 0}/3 tools, ${agentBudget.llm_calls ?? 0}/4 LLM calls, ${agentBudget.elapsed_ms ?? 0} ms${teamBudget ? ` | Team: ${teamBudget.llm_calls ?? 0}/${teamBudget.llm_call_budget ?? 13} LLM calls` : ""}`}
+                  {lastResponse?.evaluation ? <TerminalLine
+                    label={<Zap size={11} />}
+                    value={`LLM calls: ${String(lastResponse.evaluation.llm_calls ?? 0)} / ${String(lastResponse.evaluation.llm_call_budget ?? 1)} maximum per question`}
                     style={terminalLineStyle}
                   /> : null}
                   <TerminalLine
@@ -1694,17 +1709,20 @@ export default function Home() {
                 {collaboration.length > 0 ? (
                   <section style={styles.terminalBlock} aria-label="Agent collaboration">
                     <div style={styles.terminalBlockTitle}>Agent collaboration — latest exchange</div>
-                    <p style={styles.smallMono}>Plan → research → synthesize → verify. At most one correction.</p>
-                    <p style={styles.smallMono}>{teamBudget?.llm_calls ?? 0}/13 LLM calls · {teamBudget?.searches ?? 0}/4 searches · {teamBudget?.corrections ?? 0}/1 correction</p>
+                    <p style={styles.smallMono}>{lastResponse?.evaluation?.architecture === "team" ? "Lead → parallel researchers → evidence judge → writer → sentence-by-sentence evaluator." : lastResponse?.evaluation?.architecture === "autonomous" ? "Decide → act → observe, repeated until the evidence is sufficient → write → verify." : "Selected researchers → evidence → writer → optional review."}</p>
+                    <p style={styles.smallMono}>{String(lastResponse?.evaluation?.llm_calls ?? 0)}/{String(lastResponse?.evaluation?.llm_call_budget ?? 0)} LLM calls</p>
+                    {teamTasks.length > 1 ? (
+                      <ul style={{ paddingLeft: 20 }} aria-label="Evidence found for each part">
+                        {teamTasks.map((task, index) => (
+                          <li key={index} style={styles.smallMono}>[{task.source}] {task.question} — <strong>{task.status.replace("_", " ")}</strong></li>
+                        ))}
+                      </ul>
+                    ) : null}
                     <ol style={{ paddingLeft: 20 }}>
                       {collaboration.map((event, index) => (
                         <li key={index} style={styles.agentOutputCard}>
-                          <strong>{event.from} → {event.to}{event.correction ? " · Correction requested" : ""}</strong>
+                          <strong>{event.from} → {event.to}</strong>
                           <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{event.message}</p>
-                          {event.questions?.length ? <ul>{event.questions.map((question, i) => <li key={i}>{question}</li>)}</ul> : null}
-                          {event.sources?.length ? <details><summary>{event.sources.length} shared source(s)</summary>
-                            <ul>{event.sources.map((source, i) => <li key={i} style={{ overflowWrap: "anywhere" }}>{source.title} — {source.source}</li>)}</ul>
-                          </details> : null}
                         </li>
                       ))}
                     </ol>
@@ -1832,22 +1850,6 @@ function StatusDot({
       >
         {statusText ?? (isOnline ? "online" : isOffline ? "offline" : "idle")}
       </span>
-    </div>
-  );
-}
-
-function InfoMiniCard({ label, value }: { label: string; value: string }) {
-  return (
-    <div style={styles.infoMiniCard}>
-      <div style={styles.infoMiniLabel}>
-        {label === "provider" ? (
-          <Bot size={10} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 4 }} />
-        ) : (
-          <Clock size={10} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 4 }} />
-        )}
-        {label}
-      </div>
-      <div style={styles.infoMiniValue}>{value}</div>
     </div>
   );
 }
@@ -2088,9 +2090,8 @@ const styles: Record<string, CSSProperties> = {
   authTitle: {
     margin: 0,
     fontSize: 38,
-    lineHeight: 1.05,
+    lineHeight: 1.15,
     color: "var(--text-primary)",
-    textTransform: "lowercase",
   },
   authTitleMobile: {
     fontSize: 28,
@@ -2101,15 +2102,6 @@ const styles: Record<string, CSSProperties> = {
     lineHeight: 1.9,
     color: "var(--text-tertiary)",
     maxWidth: 620,
-  },
-  cornerCard: {
-    display: "grid",
-    gap: 10,
-    padding: 14,
-    maxWidth: 360,
-    borderRadius: 16,
-    border: "1px solid var(--border-muted-soft)",
-    background: "var(--surface-card)",
   },
   quickInfoGrid: {
     display: "grid",
@@ -2127,17 +2119,16 @@ const styles: Record<string, CSSProperties> = {
     background: "var(--surface-card)",
     display: "grid",
     gap: 8,
-  },
-  infoMiniLabel: {
-    color: "var(--text-label)",
-    fontSize: 10,
-    textTransform: "uppercase",
-    letterSpacing: "0.12em",
+    alignContent: "start",
   },
   infoMiniValue: {
     color: "var(--text-primary)",
+    fontSize: 14,
+  },
+  infoMiniText: {
+    color: "var(--text-tertiary)",
     fontSize: 12,
-    wordBreak: "break-word",
+    lineHeight: 1.6,
   },
   projectBrief: {
     borderLeft: "2px solid var(--accent)",
@@ -2160,12 +2151,6 @@ const styles: Record<string, CSSProperties> = {
     color: "var(--text-primary)",
     fontSize: 18,
     lineHeight: 1.2,
-  },
-  projectBriefText: {
-    margin: 0,
-    color: "var(--text-tertiary)",
-    fontSize: 13,
-    lineHeight: 1.8,
   },
   projectBriefMeta: {
     display: "flex",

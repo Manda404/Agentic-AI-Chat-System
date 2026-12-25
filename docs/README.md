@@ -1,12 +1,12 @@
 # Project documentation
 
-Current reference: the four-agent collaborative workflow with parallel RAG retrieval.
+These pages describe the current code. The default, `CHAT_STRATEGY=autonomous`, lets one agent choose its research steps, then a writer and a verifier produce the answer.
 
-1. [Collaborative architecture](ARCHITECTURE_AGENT.md): agents, tools, handoffs and budgets.
-2. [Step-by-step operation](FONCTIONNEMENT.md): the complete request lifecycle.
-3. [Agents and components](AGENTS.md): responsibilities and contracts.
-4. [RAG pipeline](RAG_SYSTEM.md): ingestion, parallel retrieval and limitations.
-5. [Evaluation](EVALUATION.md): tests, abstention and benchmarks.
-6. [Deployment](DEPLOYMENT_FREE.md): the existing Render/Vercel setup.
+1. [Architecture](ARCHITECTURE_AGENT.md): graph, tools, budgets and compatibility modes.
+2. [Step-by-step operation](FONCTIONNEMENT.md): the life of one request.
+3. [Agents and components](AGENTS.md): responsibilities and rules for changing them.
+4. [RAG pipeline](RAG_SYSTEM.md): ingestion, retrieval, indexes and limitations.
+5. [Evaluation](EVALUATION.md): tests, benchmarks and comparison protocol.
+6. [Deployment](DEPLOYMENT_FREE.md): Render, Vercel, Atlas and Redis.
 
-[Simple reference workflow](ARCHITECTURE_SIMPLIFIEE.md) documents the baseline. The [initial audit](AUDIT_2026-09-10.md) preserves earlier findings and corrections. The [historical guide](GUIDE_PROJET.md) describes the older orchestration and is not the current graph reference. Existing document file names remain unchanged so links stay valid; their contents are in English.
+Setup and settings are in the [main README](../README.md). Documents about earlier architectures were removed; they remain in the git history.

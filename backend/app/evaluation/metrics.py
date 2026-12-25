@@ -23,7 +23,7 @@ def score_response(response: ChatResponse, expected_route: str, expect_sources: 
     status_ok = answer_status == expected_status
     quality_ok = response.safety_passed and (response.critic_passed if expected_status in {"answered", "clarification_requested"} else answer_status == "abstained")
     generation_ok = not any(
-        result.agent in {"rag", "documentary_agent"} and result.metadata.get("grounded") is False
+        result.agent == "rag" and result.metadata.get("grounded") is False
         for result in response.agent_results
     ) if expect_sources else True
     passed = route_ok and non_empty and sources_ok and critic_ok and quality_ok and generation_ok and status_ok

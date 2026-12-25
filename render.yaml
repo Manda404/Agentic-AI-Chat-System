@@ -12,6 +12,14 @@ services:
         value: production
       - key: LLM_PROVIDER
         value: huggingface
+      - key: CHAT_STRATEGY
+        value: autonomous
+      - key: LLM_MAX_OUTPUT_TOKENS
+        value: "768"
+      - key: PROVIDER_DAILY_REQUEST_LIMIT
+        value: "50"
+      - key: HUGGINGFACE_MODEL
+        value: Qwen/Qwen3-4B-Instruct-2507
       - key: API_PREFIX
         value: /api/v1
       - key: BACKEND_CORS_ORIGINS
@@ -23,13 +31,13 @@ services:
       - key: DOCUMENTARY_AGENT_TIMEOUT_SECONDS
         value: "90"
       - key: MODEL_SUMMARIZATION
-        value: deepseek-ai/DeepSeek-V4-Pro
+        value: ""
       - key: MODEL_CODE_GENERATION
-        value: Qwen/Qwen2.5-Coder-7B-Instruct
+        value: ""
       - key: MODEL_QUESTION_ANSWERING
-        value: Qwen/Qwen3-4B-Instruct-2507
+        value: ""
       - key: MODEL_REASONING
-        value: deepseek-ai/DeepSeek-V4-Pro
+        value: ""
       - key: MODEL_EMBEDDING
         value: BAAI/bge-small-en-v1.5
       - key: SEMANTIC_RERANKER_ENABLED
@@ -50,8 +58,6 @@ services:
         sync: false
       - key: REDIS_TTL_SECONDS
         value: "3600"
-      - key: ADMIN_EMAILS
-        value: rostandsurel@yahoo.fr
       - key: RESET_REQUIRES_ADMIN
         value: "true"
       - key: BATCH_INGEST_REQUIRES_ADMIN
@@ -62,10 +68,6 @@ services:
         value: HS256
       - key: AUTH_TOKEN_EXPIRY_MINUTES
         value: "120"
-      - key: CORRECTIVE_RAG_ENABLED
-        value: "true"
-      - key: CORRECTIVE_RAG_MIN_RELEVANCE
-        value: "0.2"
       - key: LANGFUSE_ENABLED
         value: "false"
       - key: LOG_LEVEL
